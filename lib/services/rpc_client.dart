@@ -99,12 +99,43 @@ class QuickPayRpcClient {
   }
 
   Future<String> sendRawTransaction(P2PTxQKH tx, {String versionTag = '01', int p2pPort = 11151}) async {
-    if (rpcToken.trim().isNotEmpty) {
+    final isLocalRpc = rpcUrl.contains('127.0.0.1') || rpcUrl.contains('localhost');
+    if (rpcToken.trim().isNotEmpty || isLocalRpc) {
       try {
         final res = await callRpc('sendrawtransaction', {'tx': tx.toJson()}).timeout(const Duration(seconds: 5));
         return (res as Map)['tx_id']?.toString() ?? tx.txId();
-      } catch (_) {}
+      } catch (e) {
+        if (isLocalRpc) rethrow;
+      }
     }
+
+    // Try Explorer /api/broadcast endpoint if available
+    final baseExplorer = explorerUrl.replaceAll(RegExp(r'/+$'), '');
+    if (baseExplorer.isNotEmpty) {
+      try {
+        final uri = Uri.parse('$baseExplorer/api/broadcast');
+        final resp = await http
+            .post(
+              uri,
+              headers: const {'Content-Type': 'application/json'},
+              body: jsonEncode({'tx': tx.toJson()}),
+            )
+            .timeout(const Duration(seconds: 8));
+        if (resp.statusCode == 200) {
+          final decoded = jsonDecode(resp.body) as Map<String, dynamic>;
+          return decoded['tx_id']?.toString() ?? tx.txId();
+        }
+        if (resp.statusCode == 400 || resp.statusCode == 502) {
+          final decoded = jsonDecode(resp.body) as Map<String, dynamic>;
+          throw Exception(decoded['error']?.toString() ?? 'Broadcast rejected');
+        }
+      } catch (e) {
+        if (e.toString().contains('Broadcast rejected') || e.toString().contains('Insufficient') || e.toString().contains('nonce')) {
+          rethrow;
+        }
+      }
+    }
+
     return broadcastViaP2p(tx, versionTag: versionTag, p2pPort: p2pPort);
   }
 
