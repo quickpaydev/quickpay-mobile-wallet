@@ -825,8 +825,8 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
     if (_mainPageCtrl.hasClients && _mainPageCtrl.page?.round() != index) {
       _mainPageCtrl.animateToPage(
         index,
-        duration: const Duration(milliseconds: 320),
-        curve: Curves.easeOutCubic,
+        duration: const Duration(milliseconds: 380),
+        curve: Curves.easeOutQuint,
       );
     }
   }
@@ -1154,6 +1154,7 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
       ),
       body: PageView.builder(
         controller: _mainPageCtrl,
+        physics: const BouncingScrollPhysics(),
         itemCount: pages.length,
         onPageChanged: (i) {
           if (_tabIndex != i) setState(() => _tabIndex = i);
@@ -1161,12 +1162,26 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
         itemBuilder: (_, i) => AnimatedBuilder(
           animation: _mainPageCtrl,
           builder: (ctx, child) {
-            var opacity = 1.0;
+            var delta = 0.0;
             if (_mainPageCtrl.hasClients && _mainPageCtrl.position.haveDimensions) {
               final page = _mainPageCtrl.page ?? _tabIndex.toDouble();
-              opacity = (1.0 - (page - i).abs() * 0.72).clamp(0.18, 1.0);
+              delta = (page - i).abs().clamp(0.0, 1.0);
             }
-            return Opacity(opacity: opacity, child: child);
+            final eased = Curves.easeOutCubic.transform(delta);
+            final opacity = (1.0 - eased * 0.78).clamp(0.15, 1.0);
+            final scale = 1.0 - eased * 0.045;
+            final sigma = eased * 5.5;
+            Widget content = Transform.scale(
+              scale: scale,
+              child: Opacity(opacity: opacity, child: child),
+            );
+            if (sigma > 0.15) {
+              content = ImageFiltered(
+                imageFilter: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
+                child: content,
+              );
+            }
+            return content;
           },
           child: pages[i],
         ),
