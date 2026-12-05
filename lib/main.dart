@@ -102,6 +102,9 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
   Map<String, dynamic> _mempoolInfo = {};
   List<Map<String, dynamic>> _txs = [];
   String _statusMsg = 'Connecting...';
+  final Map<String, Map<String, bool>> _knownTxConfirmedByAddr = {};
+  final List<WalletNotification> _notifications = [];
+  int _unreadNotifications = 0;
 
   final _sendToCtrl = TextEditingController();
   final _sendAmtCtrl = TextEditingController();
@@ -242,6 +245,7 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
         _nonce = (addrData!['nonce'] as num?)?.toInt() ?? 0;
         _txs = txList;
         _pendingDeltaUnits = _computePendingDeltaUnits(txList);
+        _processTxNotifications(acc.address, txList);
       }
 
       final ok = (overview != null && overview!.isNotEmpty) || (addrData != null && addrData!.isNotEmpty);
@@ -301,13 +305,149 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
     );
   }
 
+  void _pushNotification(WalletNotification n) {
+    _notifications.insert(0, n);
+    if (_notifications.length > 30) {
+      _notifications.removeLast();
+    }
+    _unreadNotifications++;
+    if (mounted) {
+      showTopNotificationPopup(
+        context,
+        title: n.title,
+        message: n.message,
+        icon: n.icon,
+        accentColor: n.color,
+        onTap: n.tx != null ? () => _inspectTx(n.tx!) : null,
+      );
+    }
+  }
+
+  void _processTxNotifications(String addr, List<Map<String, dynamic>> txList) {
+    final known = _knownTxConfirmedByAddr[addr];
+    if (known == null) {
+      _knownTxConfirmedByAddr[addr] = {
+        for (final tx in txList)
+          if (tx['tx_id'] != null)
+            tx['tx_id'].toString(): (tx['in_mempool'] != true && ((tx['confirmations'] as num?)?.toInt() ?? 0) > 0),
+      };
+      return;
+    }
+
+    for (final tx in txList) {
+      final id = tx['tx_id']?.toString() ?? '';
+      if (id.isEmpty) continue;
+      final isConfirmed = tx['in_mempool'] != true && ((tx['confirmations'] as num?)?.toInt() ?? 0) > 0;
+      final dir = tx['direction']?.toString() ?? 'receive';
+      final amt = tx['amount']?.toString() ?? '0.00000000';
+
+      if (!known.containsKey(id)) {
+        known[id] = isConfirmed;
+        final isSend = dir == 'send';
+        _pushNotification(
+          WalletNotification(
+            title: isSend ? 'Sent -$amt QP' : 'Received +$amt QP',
+            message: isConfirmed ? 'Confirmed in block #${tx['block_height'] ?? '-'}' : 'Pending in mempool',
+            time: DateTime.now(),
+            icon: isSend ? Icons.north_east_rounded : Icons.south_west_rounded,
+            color: isSend ? const Color(0xFFF97316) : const Color(0xFF22C55E),
+            tx: tx,
+          ),
+        );
+      } else if (known[id] == false && isConfirmed) {
+        known[id] = true;
+        _pushNotification(
+          WalletNotification(
+            title: 'Transaction Confirmed',
+            message: '${dir == 'send' ? '-' : '+'}$amt QP • Block #${tx['block_height'] ?? '-'}',
+            time: DateTime.now(),
+            icon: Icons.verified_rounded,
+            color: const Color(0xFF22C55E),
+            tx: tx,
+          ),
+        );
+      }
+    }
+  }
+
+  void _openNotificationsSheet() {
+    setState(() => _unreadNotifications = 0);
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheetState) => Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                children: [
+                  Text('Notifications', style: Theme.of(ctx).textTheme.titleLarge),
+                  const Spacer(),
+                  if (_notifications.isNotEmpty)
+                    TextButton(
+                      onPressed: () {
+                        setState(() => _notifications.clear());
+                        setSheetState(() {});
+                      },
+                      child: const Text('Clear All'),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              if (_notifications.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 28),
+                  child: Text('No notifications yet.'),
+                )
+              else
+                Flexible(
+                  child: ListView.builder(
+                    shrinkWrap: true,
+                    itemCount: _notifications.length,
+                    itemBuilder: (_, i) {
+                      final n = _notifications[i];
+                      final hh = n.time.hour.toString().padLeft(2, '0');
+                      final mm = n.time.minute.toString().padLeft(2, '0');
+                      return ListTile(
+                        leading: CircleAvatar(
+                          backgroundColor: n.color.withOpacity(0.16),
+                          child: Icon(n.icon, color: n.color, size: 18),
+                        ),
+                        title: Text(n.title, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+                        subtitle: Text('${n.message} • $hh:$mm', style: const TextStyle(fontSize: 12)),
+                        onTap: n.tx != null
+                            ? () {
+                                Navigator.pop(ctx);
+                                _inspectTx(n.tx!);
+                              }
+                            : null,
+                      );
+                    },
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   void _showSnack(String msg, {bool error = false}) {
     if (!mounted) return;
+    if (error) {
+      showTopNotificationPopup(
+        context,
+        title: 'QuickPay Alert',
+        message: msg,
+        icon: Icons.error_outline_rounded,
+        accentColor: const Color(0xFFEF4444),
+      );
+      return;
+    }
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(msg),
-        backgroundColor: error ? const Color(0xFFDC2626) : null,
-      ),
+      SnackBar(content: Text(msg)),
     );
   }
 
@@ -531,7 +671,17 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
       );
       tx.sign(QuickPayCrypto.hexToBytes(acc.privkeyHex));
       final txid = await _rpc.sendRawTransaction(tx, versionTag: _versionTag, p2pPort: _p2pPort);
-      _showSnack('Broadcasted: $txid');
+      if (mounted) {
+        await showBroadcastSuccessDialog(
+          context,
+          title: 'Payment Sent',
+          amount: amt,
+          fee: fee,
+          toAddress: toAddr,
+          txId: txid,
+          onCopyTxId: (id) => _copyText(id, 'TX ID copied'),
+        );
+      }
       await _refreshBalance();
       return true;
     } catch (e) {
@@ -596,7 +746,17 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
       final tx = P2PTxQKH.fromQrPayload(_qrInputCtrl.text);
       tx.counterSignRecipient(QuickPayCrypto.hexToBytes(acc.privkeyHex), acc.pubkeyHex);
       final txid = await _rpc.sendRawTransaction(tx, versionTag: _versionTag, p2pPort: _p2pPort);
-      _showSnack('QR-Pay accepted & broadcast: $txid');
+      if (mounted) {
+        await showBroadcastSuccessDialog(
+          context,
+          title: 'QR-Pay Accepted',
+          amount: tx.amount,
+          fee: tx.fee,
+          toAddress: tx.to,
+          txId: txid,
+          onCopyTxId: (id) => _copyText(id, 'TX ID copied'),
+        );
+      }
       await _refreshBalance();
     } catch (e) {
       _showSnack('QR-Pay Accept failed: $e', error: true);
@@ -884,6 +1044,15 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
               )
             : null,
         actions: [
+          IconButton(
+            tooltip: 'Notifications',
+            icon: Badge(
+              isLabelVisible: _unreadNotifications > 0,
+              label: Text('$_unreadNotifications'),
+              child: const Icon(Icons.notifications_outlined),
+            ),
+            onPressed: _openNotificationsSheet,
+          ),
           IconButton(
             tooltip: 'Refresh',
             icon: const Icon(Icons.refresh),

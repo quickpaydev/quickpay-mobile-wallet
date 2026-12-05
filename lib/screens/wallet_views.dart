@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:qr_flutter/qr_flutter.dart';
@@ -1234,4 +1236,224 @@ class _InfoRow extends StatelessWidget {
       ),
     );
   }
+}
+
+class WalletNotification {
+  final String title;
+  final String message;
+  final DateTime time;
+  final IconData icon;
+  final Color color;
+  final Map<String, dynamic>? tx;
+
+  WalletNotification({
+    required this.title,
+    required this.message,
+    required this.time,
+    required this.icon,
+    required this.color,
+    this.tx,
+  });
+}
+
+void showTopNotificationPopup(
+  BuildContext context, {
+  required String title,
+  required String message,
+  IconData icon = Icons.notifications_active_rounded,
+  Color accentColor = const Color(0xFF0EA5E9),
+  VoidCallback? onTap,
+}) {
+  final overlay = Overlay.maybeOf(context);
+  if (overlay == null) return;
+  late OverlayEntry entry;
+  var removed = false;
+
+  void dismiss() {
+    if (removed) return;
+    removed = true;
+    entry.remove();
+  }
+
+  entry = OverlayEntry(
+    builder: (ctx) => _TopNotificationBanner(
+      title: title,
+      message: message,
+      icon: icon,
+      accentColor: accentColor,
+      onTap: () {
+        dismiss();
+        onTap?.call();
+      },
+      onDismiss: dismiss,
+    ),
+  );
+  overlay.insert(entry);
+}
+
+class _TopNotificationBanner extends StatefulWidget {
+  final String title;
+  final String message;
+  final IconData icon;
+  final Color accentColor;
+  final VoidCallback onTap;
+  final VoidCallback onDismiss;
+
+  const _TopNotificationBanner({
+    required this.title,
+    required this.message,
+    required this.icon,
+    required this.accentColor,
+    required this.onTap,
+    required this.onDismiss,
+  });
+
+  @override
+  State<_TopNotificationBanner> createState() => _TopNotificationBannerState();
+}
+
+class _TopNotificationBannerState extends State<_TopNotificationBanner>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+  late final Animation<Offset> _slide;
+  late final Animation<double> _fade;
+  Timer? _autoTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController(vsync: this, duration: const Duration(milliseconds: 280));
+    _slide = Tween<Offset>(begin: const Offset(0, -1), end: Offset.zero)
+        .animate(CurvedAnimation(parent: _ctrl, curve: Curves.easeOutCubic));
+    _fade = CurvedAnimation(parent: _ctrl, curve: Curves.easeOut);
+    _ctrl.forward();
+    _autoTimer = Timer(const Duration(milliseconds: 4200), _close);
+  }
+
+  Future<void> _close() async {
+    _autoTimer?.cancel();
+    if (!mounted) return;
+    await _ctrl.reverse();
+    widget.onDismiss();
+  }
+
+  @override
+  void dispose() {
+    _autoTimer?.cancel();
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return Positioned(
+      top: 0,
+      left: 0,
+      right: 0,
+      child: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+          child: SlideTransition(
+            position: _slide,
+            child: FadeTransition(
+              opacity: _fade,
+              child: Material(
+                elevation: 8,
+                borderRadius: BorderRadius.circular(16),
+                color: cs.surfaceContainerHigh,
+                child: InkWell(
+                  onTap: widget.onTap,
+                  borderRadius: BorderRadius.circular(16),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(color: widget.accentColor.withOpacity(0.45)),
+                    ),
+                    child: Row(
+                      children: [
+                        CircleAvatar(
+                          radius: 18,
+                          backgroundColor: widget.accentColor.withOpacity(0.16),
+                          child: Icon(widget.icon, color: widget.accentColor, size: 20),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                widget.title,
+                                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                widget.message,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+                              ),
+                            ],
+                          ),
+                        ),
+                        IconButton(
+                          visualDensity: VisualDensity.compact,
+                          icon: const Icon(Icons.close, size: 18),
+                          onPressed: _close,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+Future<void> showBroadcastSuccessDialog(
+  BuildContext context, {
+  required String title,
+  required String amount,
+  required String fee,
+  required String toAddress,
+  required String txId,
+  required ValueChanged<String> onCopyTxId,
+}) {
+  return showDialog<void>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      icon: const Icon(Icons.check_circle_rounded, color: Color(0xFF22C55E), size: 42),
+      title: Text(title),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _InfoRow(label: 'Amount', value: '$amount QP'),
+          _InfoRow(label: 'Fee', value: '$fee QP'),
+          _InfoRow(label: 'To', value: _shortAddr(toAddress)),
+          const SizedBox(height: 8),
+          const Text('Transaction ID', style: TextStyle(fontSize: 11, color: Colors.grey)),
+          const SizedBox(height: 4),
+          SelectableText(txId, style: const TextStyle(fontFamily: 'monospace', fontSize: 11)),
+        ],
+      ),
+      actions: [
+        TextButton.icon(
+          icon: const Icon(Icons.copy, size: 16),
+          label: const Text('Copy TX ID'),
+          onPressed: () => onCopyTxId(txId),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(ctx),
+          child: const Text('Done'),
+        ),
+      ],
+    ),
+  );
 }
