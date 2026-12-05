@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:math' as math;
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
@@ -82,6 +84,7 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
 
   Timer? _pollTimer;
   bool _refreshInFlight = false;
+  late final PageController _mainPageCtrl;
 
   int _tabIndex = 0; // 0: Home, 1: Activity, 2: QR-Pay, 3: Network, 4: Account
   int _selectedAccountIndex = 0;
@@ -106,6 +109,7 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
   final Map<String, Map<String, bool>> _knownTxConfirmedByAddr = {};
   final List<WalletNotification> _notifications = [];
   int _unreadNotifications = 0;
+  Map<String, int> _cardColorMap = {};
 
   final _sendToCtrl = TextEditingController();
   final _sendAmtCtrl = TextEditingController();
@@ -123,12 +127,14 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
   @override
   void initState() {
     super.initState();
+    _mainPageCtrl = PageController(initialPage: _tabIndex);
     _init();
   }
 
   @override
   void dispose() {
     _pollTimer?.cancel();
+    _mainPageCtrl.dispose();
     _sendToCtrl.dispose();
     _sendAmtCtrl.dispose();
     _sendFeeCtrl.dispose();
@@ -152,6 +158,13 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
 
     _hideBalance = prefs.getBool('hide_balance') ?? false;
     _selectedAccountIndex = prefs.getInt('selected_account_index') ?? 0;
+    final rawColors = prefs.getString('card_color_map');
+    if (rawColors != null && rawColors.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(rawColors) as Map<String, dynamic>;
+        _cardColorMap = decoded.map((k, v) => MapEntry(k, (v as num).toInt()));
+      } catch (_) {}
+    }
 
     _rpcUrlCtrl.text = _rpc.rpcUrl;
     _rpcTokenCtrl.text = _rpc.rpcToken;
@@ -162,6 +175,7 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
       _store.createNewAccount(label: 'QP-User');
       await _store.save();
     }
+    await _ensureCardColorsForAccounts(prefs);
     if (_selectedAccountIndex >= _store.accounts.length) {
       _selectedAccountIndex = 0;
     }
@@ -178,6 +192,28 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
     _pollTimer = Timer.periodic(const Duration(seconds: 15), (_) {
       if (mounted) _refreshBalance(silent: true);
     });
+  }
+
+  Future<void> _ensureCardColorsForAccounts([SharedPreferences? existingPrefs]) async {
+    var changed = false;
+    final rng = math.Random();
+    for (final acc in _store.accounts) {
+      if (!_cardColorMap.containsKey(acc.address)) {
+        final used = _cardColorMap.values.toSet();
+        final available = List.generate(cardPalettes.length, (i) => i)
+            .where((i) => !used.contains(i))
+            .toList();
+        final pool = available.isNotEmpty
+            ? available
+            : List.generate(cardPalettes.length, (i) => i);
+        _cardColorMap[acc.address] = pool[rng.nextInt(pool.length)];
+        changed = true;
+      }
+    }
+    if (changed) {
+      final prefs = existingPrefs ?? await SharedPreferences.getInstance();
+      await prefs.setString('card_color_map', jsonEncode(_cardColorMap));
+    }
   }
 
   WalletAccount? get _activeAccount {
@@ -782,54 +818,89 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
     }
   }
 
+  void _goToTab(int index) {
+    if (_tabIndex != index) {
+      setState(() => _tabIndex = index);
+    }
+    if (_mainPageCtrl.hasClients && _mainPageCtrl.page?.round() != index) {
+      _mainPageCtrl.animateToPage(
+        index,
+        duration: const Duration(milliseconds: 320),
+        curve: Curves.easeOutCubic,
+      );
+    }
+  }
+
+  Future<void> _pushServicePage(WidgetBuilder builder) {
+    return Navigator.of(context).push<void>(
+      PageRouteBuilder<void>(
+        transitionDuration: const Duration(milliseconds: 340),
+        reverseTransitionDuration: const Duration(milliseconds: 260),
+        pageBuilder: (ctx, _, __) => _SwipeRightBackWrapper(
+          child: builder(ctx),
+        ),
+        transitionsBuilder: (_, anim, __, child) {
+          final curved = CurvedAnimation(parent: anim, curve: Curves.easeOutCubic);
+          return FadeTransition(
+            opacity: curved,
+            child: SlideTransition(
+              position: Tween<Offset>(
+                begin: const Offset(0.08, 0),
+                end: Offset.zero,
+              ).animate(curved),
+              child: ScaleTransition(
+                scale: Tween<double>(begin: 0.97, end: 1.0).animate(curved),
+                child: child,
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
   void _openSendPage() {
-    Navigator.push(
-      context,
-      MaterialPageRoute<void>(
-        builder: (_) => StatefulBuilder(
-          builder: (ctx, setPageState) => SendPage(
-            activeAccount: _activeAccount,
-            balance: _balance,
-            toCtrl: _sendToCtrl,
-            amtCtrl: _sendAmtCtrl,
-            feeCtrl: _sendFeeCtrl,
-            busy: _sendingTx,
-            deductFeeFromAmount: _deductFeeFromAmount,
-            onToggleDeductFee: (v) {
-              setState(() => _deductFeeFromAmount = v);
-              setPageState(() {});
-            },
-            onEstimateFee: () async {
-              final fee = await _rpc.estimateFee(blocks: 1, weight: 360);
-              _sendFeeCtrl.text = fee;
-              setPageState(() {});
-            },
-            onScanRecipient: () => _scanQrWithCamera(addressMode: true),
-            onSend: () async {
-              setPageState(() {});
-              final ok = await _sendStandardTx();
-              if (ok && ctx.mounted) Navigator.pop(ctx);
-            },
-          ),
+    _pushServicePage(
+      (_) => StatefulBuilder(
+        builder: (ctx, setPageState) => SendPage(
+          activeAccount: _activeAccount,
+          balance: _balance,
+          toCtrl: _sendToCtrl,
+          amtCtrl: _sendAmtCtrl,
+          feeCtrl: _sendFeeCtrl,
+          busy: _sendingTx,
+          deductFeeFromAmount: _deductFeeFromAmount,
+          onToggleDeductFee: (v) {
+            setState(() => _deductFeeFromAmount = v);
+            setPageState(() {});
+          },
+          onEstimateFee: () async {
+            final fee = await _rpc.estimateFee(blocks: 1, weight: 360);
+            _sendFeeCtrl.text = fee;
+            setPageState(() {});
+          },
+          onScanRecipient: () => _scanQrWithCamera(addressMode: true),
+          onSend: () async {
+            setPageState(() {});
+            final ok = await _sendStandardTx();
+            if (ok && ctx.mounted) Navigator.pop(ctx);
+          },
         ),
       ),
     );
   }
 
   void _openReceivePage() {
-    Navigator.push(
-      context,
-      MaterialPageRoute<void>(
-        builder: (_) => StatefulBuilder(
-          builder: (ctx, setPageState) => ReceivePage(
-            accounts: _store.accounts,
-            selectedAccountIndex: _selectedAccountIndex,
-            onSelectAccount: (i) async {
-              await _selectAccount(i);
-              setPageState(() {});
-            },
-            onCopy: (addr) => _copyText(addr, 'Address copied'),
-          ),
+    _pushServicePage(
+      (_) => StatefulBuilder(
+        builder: (ctx, setPageState) => ReceivePage(
+          accounts: _store.accounts,
+          selectedAccountIndex: _selectedAccountIndex,
+          onSelectAccount: (i) async {
+            await _selectAccount(i);
+            setPageState(() {});
+          },
+          onCopy: (addr) => _copyText(addr, 'Address copied'),
         ),
       ),
     );
@@ -940,6 +1011,7 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
         label: labelCtrl.text.trim().isEmpty ? 'Imported' : labelCtrl.text.trim(),
       );
       await _store.save();
+      await _ensureCardColorsForAccounts();
       final idx = _store.accounts.indexWhere((a) => a.address == acc.address);
       if (idx >= 0) {
         await _selectAccount(idx);
@@ -993,6 +1065,7 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
       HomeDashboardView(
         activeAccount: _activeAccount,
         accounts: _store.accounts,
+        cardColorMap: _cardColorMap,
         selectedAccountIndex: _selectedAccountIndex,
         balance: _balance,
         immatureBalance: _immature,
@@ -1011,10 +1084,10 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
         onRefresh: () => _refreshBalance(),
         onOpenSend: _openSendPage,
         onOpenReceive: _openReceivePage,
-        onOpenQrPay: () => setState(() => _tabIndex = 2),
-        onOpenActivity: () => setState(() => _tabIndex = 1),
-        onOpenNetwork: () => setState(() => _tabIndex = 3),
-        onOpenAccount: () => setState(() => _tabIndex = 4),
+        onOpenQrPay: () => _goToTab(2),
+        onOpenActivity: () => _goToTab(1),
+        onOpenNetwork: () => _goToTab(3),
+        onOpenAccount: () => _goToTab(4),
         onOpenImportKey: _importPrivateKeyDialog,
         onRenameActiveAccount: () => _renameAccountDialog(_selectedAccountIndex),
         onCopy: (addr) => _copyText(addr, 'Address copied'),
@@ -1079,10 +1152,28 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
           ),
         ],
       ),
-      body: pages[_tabIndex],
+      body: PageView.builder(
+        controller: _mainPageCtrl,
+        itemCount: pages.length,
+        onPageChanged: (i) {
+          if (_tabIndex != i) setState(() => _tabIndex = i);
+        },
+        itemBuilder: (_, i) => AnimatedBuilder(
+          animation: _mainPageCtrl,
+          builder: (ctx, child) {
+            var opacity = 1.0;
+            if (_mainPageCtrl.hasClients && _mainPageCtrl.position.haveDimensions) {
+              final page = _mainPageCtrl.page ?? _tabIndex.toDouble();
+              opacity = (1.0 - (page - i).abs() * 0.72).clamp(0.18, 1.0);
+            }
+            return Opacity(opacity: opacity, child: child);
+          },
+          child: pages[i],
+        ),
+      ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _tabIndex,
-        onDestinationSelected: (i) => setState(() => _tabIndex = i),
+        onDestinationSelected: _goToTab,
         destinations: const [
           NavigationDestination(icon: Icon(Icons.home_outlined), selectedIcon: Icon(Icons.home), label: 'Home'),
           NavigationDestination(icon: Icon(Icons.receipt_long_outlined), selectedIcon: Icon(Icons.receipt_long), label: 'Activity'),
@@ -1147,6 +1238,7 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
                         if (!await _ensureUnlocked()) return;
                         _store.createNewAccount(label: 'Addr ${_store.accounts.length + 1}');
                         await _store.save();
+                        await _ensureCardColorsForAccounts();
                         await _selectAccount(_store.accounts.length - 1);
                       },
                     ),
@@ -1281,6 +1373,37 @@ class _QrScannerPage extends StatelessWidget {
           }
         },
       ),
+    );
+  }
+}
+
+class _SwipeRightBackWrapper extends StatefulWidget {
+  final Widget child;
+  const _SwipeRightBackWrapper({required this.child});
+
+  @override
+  State<_SwipeRightBackWrapper> createState() => _SwipeRightBackWrapperState();
+}
+
+class _SwipeRightBackWrapperState extends State<_SwipeRightBackWrapper> {
+  double _dragDx = 0;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      onHorizontalDragStart: (_) => _dragDx = 0,
+      onHorizontalDragUpdate: (d) {
+        if (d.delta.dx > 0) _dragDx += d.delta.dx;
+      },
+      onHorizontalDragEnd: (d) {
+        final vel = d.primaryVelocity ?? 0;
+        if (vel > 280 || _dragDx > 72) {
+          Navigator.of(context).maybePop();
+        }
+        _dragDx = 0;
+      },
+      child: widget.child,
     );
   }
 }

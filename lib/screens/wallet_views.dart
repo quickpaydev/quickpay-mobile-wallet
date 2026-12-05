@@ -24,7 +24,7 @@ String _shortAddr(String addr) {
   return '${addr.substring(0, 10)}...${addr.substring(addr.length - 8)}';
 }
 
-const List<List<Color>> _cardPalettes = [
+const List<List<Color>> cardPalettes = [
   [Color(0xFF0A2540), Color(0xFF0369A1), Color(0xFF0284C7)], // Ocean Blue
   [Color(0xFF064E3B), Color(0xFF047857), Color(0xFF10B981)], // Emerald Teal
   [Color(0xFF312E81), Color(0xFF4338CA), Color(0xFF6366F1)], // Royal Indigo
@@ -35,13 +35,12 @@ const List<List<Color>> _cardPalettes = [
   [Color(0xFF1E293B), Color(0xFF334155), Color(0xFF0F766E)], // Slate Jade
 ];
 
-List<Color> _cardColorsForAddress(String address, int index) {
-  if (address.isEmpty) return _cardPalettes[index % _cardPalettes.length];
-  var hash = 0;
-  for (final code in address.codeUnits) {
-    hash = (hash * 31 + code) & 0x7FFFFFFF;
+List<Color> _cardColorsForAddress(String address, int index, Map<String, int> colorMap) {
+  final saved = colorMap[address];
+  if (saved != null && saved >= 0) {
+    return cardPalettes[saved % cardPalettes.length];
   }
-  return _cardPalettes[(hash + index) % _cardPalettes.length];
+  return cardPalettes[index % cardPalettes.length];
 }
 
 String _formatUnixTime(dynamic ts) {
@@ -67,6 +66,7 @@ String _formatBytes(dynamic bytesVal) {
 class HomeDashboardView extends StatelessWidget {
   final WalletAccount? activeAccount;
   final List<WalletAccount> accounts;
+  final Map<String, int> cardColorMap;
   final int selectedAccountIndex;
   final String balance;
   final String immatureBalance;
@@ -98,6 +98,7 @@ class HomeDashboardView extends StatelessWidget {
     super.key,
     required this.activeAccount,
     required this.accounts,
+    required this.cardColorMap,
     required this.selectedAccountIndex,
     required this.balance,
     required this.immatureBalance,
@@ -221,6 +222,7 @@ class HomeDashboardView extends StatelessWidget {
           // 2 & 3. Swipeable Active Balance Card + Odometer Animation + Hide Toggle
           _SwipeableBalanceCard(
             accounts: accounts,
+            cardColorMap: cardColorMap,
             selectedAccountIndex: selectedAccountIndex,
             balance: balance,
             immatureBalance: immatureBalance,
@@ -329,6 +331,7 @@ class HomeDashboardView extends StatelessWidget {
 
 class _SwipeableBalanceCard extends StatefulWidget {
   final List<WalletAccount> accounts;
+  final Map<String, int> cardColorMap;
   final int selectedAccountIndex;
   final String balance;
   final String immatureBalance;
@@ -343,6 +346,7 @@ class _SwipeableBalanceCard extends StatefulWidget {
 
   const _SwipeableBalanceCard({
     required this.accounts,
+    required this.cardColorMap,
     required this.selectedAccountIndex,
     required this.balance,
     required this.immatureBalance,
@@ -408,7 +412,7 @@ class _SwipeableBalanceCardState extends State<_SwipeableBalanceCard> {
         itemBuilder: (_, idx) {
           final acc = widget.accounts.isEmpty ? null : widget.accounts[idx];
           final isActive = idx == widget.selectedAccountIndex;
-          final colors = _cardColorsForAddress(acc?.address ?? '', idx);
+          final colors = _cardColorsForAddress(acc?.address ?? '', idx, widget.cardColorMap);
 
           return _HoldToPayMeCard(
             colors: colors,
