@@ -733,6 +733,26 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
           },
           child: const Text('Save & Reconnect'),
         ),
+        const SizedBox(height: 12),
+        OutlinedButton.icon(
+          icon: const Icon(Icons.replay),
+          label: const Text('Replay Welcome / Onboarding'),
+          onPressed: () async {
+            final prefs = await SharedPreferences.getInstance();
+            await prefs.setBool('onboarding_completed', false);
+            if (!mounted) return;
+            Navigator.of(context).pushReplacement(
+              MaterialPageRoute<void>(
+                builder: (_) => OnboardingScreen(
+                  homeBuilder: () => WalletHomeScreen(
+                    darkMode: widget.darkMode,
+                    onToggleDark: widget.onToggleDark,
+                  ),
+                ),
+              ),
+            );
+          },
+        ),
       ],
     );
   }
