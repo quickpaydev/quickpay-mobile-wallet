@@ -71,7 +71,7 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
 
   int _tabIndex = 0;
   int _selectedAccountIndex = 0;
-  bool _loading = true;
+  bool _syncing = true;
   String _balance = '0.00000000';
   String _immature = '0.00000000';
   int _nonce = 0;
@@ -112,8 +112,13 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
       _store.createNewAccount(label: 'Mobile Main');
       await _store.save();
     }
+    if (mounted) {
+      setState(() {
+        _statusMsg = 'Syncing with network...';
+      });
+    }
     await _refreshBalance();
-    if (mounted) setState(() => _loading = false);
+    if (mounted) setState(() => _syncing = false);
   }
 
   WalletAccount? get _activeAccount {
@@ -451,9 +456,6 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
 
   @override
   Widget build(BuildContext context) {
-    if (_loading) {
-      return const Scaffold(body: Center(child: CircularProgressIndicator()));
-    }
     final pages = [
       _buildOverviewTab(),
       _buildSendTab(),
@@ -463,6 +465,12 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
     return Scaffold(
       appBar: AppBar(
         title: const Text('QuickPay Core Mobile'),
+        bottom: _syncing
+            ? const PreferredSize(
+                preferredSize: Size.fromHeight(2),
+                child: LinearProgressIndicator(minHeight: 2),
+              )
+            : null,
         actions: [
           IconButton(
             tooltip: 'Refresh',

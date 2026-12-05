@@ -40,10 +40,18 @@ class _SplashGateScreenState extends State<SplashGateScreen>
 
     Navigator.of(context).pushReplacement(
       PageRouteBuilder<void>(
-        transitionDuration: const Duration(milliseconds: 450),
+        transitionDuration: const Duration(milliseconds: 650),
         pageBuilder: (_, __, ___) => target,
-        transitionsBuilder: (_, anim, __, child) =>
-            FadeTransition(opacity: anim, child: child),
+        transitionsBuilder: (_, anim, __, child) {
+          final curved = CurvedAnimation(parent: anim, curve: Curves.easeOutCubic);
+          return FadeTransition(
+            opacity: curved,
+            child: ScaleTransition(
+              scale: Tween<double>(begin: 0.96, end: 1.0).animate(curved),
+              child: child,
+            ),
+          );
+        },
       ),
     );
   }
@@ -113,16 +121,7 @@ class _SplashGateScreenState extends State<SplashGateScreen>
                     letterSpacing: 0.3,
                   ),
                 ),
-                const Spacer(flex: 2),
-                const SizedBox(
-                  width: 24,
-                  height: 24,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2.2,
-                    color: Color(0xFF38BDF8),
-                  ),
-                ),
-                const SizedBox(height: 36),
+                const Spacer(flex: 3),
               ],
             ),
           ),
