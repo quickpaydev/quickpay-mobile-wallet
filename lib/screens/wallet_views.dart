@@ -1054,133 +1054,211 @@ class _SendPageState extends State<SendPage> {
     final recvUnits = autoDeduct ? (enteredUnits - feeUnits) : enteredUnits;
     final totalUnits = recvUnits + feeUnits;
 
+    final cs = Theme.of(context).colorScheme;
     return Scaffold(
       appBar: AppBar(title: const Text('Send QP')),
       body: ListView(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
         children: [
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(14),
-              child: Row(
-                children: [
-                  const Icon(Icons.account_balance_wallet_outlined),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
+          // Gradient Hero Source Wallet Card
+          Container(
+            decoration: BoxDecoration(
+              gradient: const LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [Color(0xFF0A2540), Color(0xFF0369A1), Color(0xFF0284C7)],
+              ),
+              borderRadius: BorderRadius.circular(20),
+              boxShadow: [
+                BoxShadow(
+                  color: const Color(0xFF0284C7).withOpacity(0.28),
+                  blurRadius: 18,
+                  offset: const Offset(0, 8),
+                ),
+              ],
+            ),
+            padding: const EdgeInsets.all(18),
+            child: Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withOpacity(0.16),
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: const Icon(Icons.north_east_rounded, color: Colors.white, size: 26),
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        widget.activeAccount?.label.isNotEmpty == true
+                            ? widget.activeAccount!.label
+                            : 'QP-User',
+                        style: const TextStyle(color: Colors.white70, fontSize: 12, fontWeight: FontWeight.w500),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        '${widget.balance} QP',
+                        style: const TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.bold),
+                      ),
+                      if (widget.activeAccount != null)
                         Text(
-                          widget.activeAccount?.label.isNotEmpty == true
-                              ? widget.activeAccount!.label
-                              : 'QP-User',
-                          style: const TextStyle(fontWeight: FontWeight.bold),
+                          _shortAddr(widget.activeAccount!.address),
+                          style: const TextStyle(color: Colors.white70, fontFamily: 'monospace', fontSize: 11),
                         ),
-                        Text(
-                          'Available: ${widget.balance} QP',
-                          style: Theme.of(context).textTheme.bodySmall,
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
+
+          // Styled Transfer Form Card
+          Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: cs.surfaceContainerHighest.withOpacity(0.32),
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(color: cs.outlineVariant.withOpacity(0.35)),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                TextField(
+                  controller: widget.toCtrl,
+                  decoration: InputDecoration(
+                    prefixIcon: const Icon(Icons.person_outline_rounded, size: 20),
+                    labelText: 'Recipient Address (Qh...)',
+                    filled: true,
+                    fillColor: cs.surface.withOpacity(0.45),
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
+                    suffixIcon: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        IconButton(
+                          tooltip: 'Paste',
+                          icon: const Icon(Icons.content_paste_rounded, size: 18),
+                          onPressed: () async {
+                            final data = await Clipboard.getData('text/plain');
+                            if (data?.text != null && mounted) {
+                              setState(() => widget.toCtrl.text = data!.text!.trim());
+                            }
+                          },
+                        ),
+                        IconButton(
+                          tooltip: 'Scan QR',
+                          icon: const Icon(Icons.qr_code_scanner_rounded, size: 18),
+                          onPressed: widget.onScanRecipient,
                         ),
                       ],
                     ),
                   ),
-                ],
-              ),
-            ),
-          ),
-          const SizedBox(height: 14),
-          TextField(
-            controller: widget.toCtrl,
-            decoration: InputDecoration(
-              labelText: 'Recipient Address (Qh...)',
-              border: const OutlineInputBorder(),
-              suffixIcon: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  IconButton(
-                    tooltip: 'Paste',
-                    icon: const Icon(Icons.paste),
-                    onPressed: () async {
-                      final data = await Clipboard.getData('text/plain');
-                      if (data?.text != null && mounted) {
-                        setState(() => widget.toCtrl.text = data!.text!.trim());
-                      }
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: widget.amtCtrl,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  onChanged: (_) => setState(() {}),
+                  decoration: InputDecoration(
+                    prefixIcon: const Icon(Icons.payments_outlined, size: 20),
+                    labelText: 'Amount (QP)',
+                    filled: true,
+                    fillColor: cs.surface.withOpacity(0.45),
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
+                    suffixIcon: TextButton(
+                      onPressed: () {
+                        setState(() => widget.amtCtrl.text = widget.balance);
+                        widget.onToggleDeductFee(true);
+                      },
+                      child: const Text('Max'),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: widget.feeCtrl,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  onChanged: (_) => setState(() {}),
+                  decoration: InputDecoration(
+                    prefixIcon: const Icon(Icons.local_gas_station_outlined, size: 20),
+                    labelText: 'Network Fee (QP)',
+                    filled: true,
+                    fillColor: cs.surface.withOpacity(0.45),
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
+                    suffixIcon: TextButton(
+                      onPressed: () async {
+                        await widget.onEstimateFee();
+                        if (mounted) setState(() {});
+                      },
+                      child: const Text('Estimate'),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: cs.surface.withOpacity(0.35),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: cs.outlineVariant.withOpacity(0.25)),
+                  ),
+                  child: SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Deduct fee from amount', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                    subtitle: const Text('Pay fee from available coin balance', style: TextStyle(fontSize: 11)),
+                    value: widget.deductFeeFromAmount,
+                    onChanged: (v) {
+                      widget.onToggleDeductFee(v);
+                      setState(() {});
                     },
                   ),
-                  IconButton(
-                    tooltip: 'Scan QR',
-                    icon: const Icon(Icons.qr_code_scanner),
-                    onPressed: widget.onScanRecipient,
-                  ),
-                ],
-              ),
+                ),
+              ],
             ),
           ),
-          const SizedBox(height: 12),
-          TextField(
-            controller: widget.amtCtrl,
-            keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            onChanged: (_) => setState(() {}),
-            decoration: InputDecoration(
-              labelText: 'Amount (QP)',
-              border: const OutlineInputBorder(),
-              suffixIcon: TextButton(
-                onPressed: () {
-                  setState(() => widget.amtCtrl.text = widget.balance);
-                  widget.onToggleDeductFee(true);
-                },
-                child: const Text('Max'),
-              ),
-            ),
-          ),
-          const SizedBox(height: 12),
-          TextField(
-            controller: widget.feeCtrl,
-            keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            onChanged: (_) => setState(() {}),
-            decoration: InputDecoration(
-              labelText: 'Network Fee (QP)',
-              border: const OutlineInputBorder(),
-              suffixIcon: TextButton(
-                onPressed: () async {
-                  await widget.onEstimateFee();
-                  if (mounted) setState(() {});
-                },
-                child: const Text('Estimate'),
-              ),
-            ),
-          ),
-          const SizedBox(height: 8),
-          SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            title: const Text('Deduct fee from amount', style: TextStyle(fontSize: 14)),
-            subtitle: const Text('Pay fee from available coin balance', style: TextStyle(fontSize: 12)),
-            value: widget.deductFeeFromAmount,
-            onChanged: (v) {
-              widget.onToggleDeductFee(v);
-              setState(() {});
-            },
-          ),
+
           if (enteredUnits > BigInt.zero) ...[
-            const SizedBox(height: 8),
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.all(12),
-                child: Column(
-                  children: [
-                    _InfoRow(
-                      label: 'Recipient receives',
-                      value: recvUnits > BigInt.zero ? '${P2PTxQKH.formatUnits(recvUnits)} QP' : 'Invalid (<= fee)',
-                    ),
-                    _InfoRow(label: 'Network fee', value: '${P2PTxQKH.formatUnits(feeUnits)} QP'),
-                    _InfoRow(label: 'Total from balance', value: '${P2PTxQKH.formatUnits(totalUnits)} QP'),
+            const SizedBox(height: 14),
+            Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [
+                    const Color(0xFF0A2540).withOpacity(0.55),
+                    const Color(0xFF0369A1).withOpacity(0.30),
                   ],
                 ),
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: const Color(0xFF38BDF8).withOpacity(0.4)),
+              ),
+              child: Column(
+                children: [
+                  _InfoRow(
+                    label: 'Recipient receives',
+                    value: recvUnits > BigInt.zero ? '${P2PTxQKH.formatUnits(recvUnits)} QP' : 'Invalid (<= fee)',
+                  ),
+                  const Divider(height: 1),
+                  _InfoRow(label: 'Network fee', value: '${P2PTxQKH.formatUnits(feeUnits)} QP'),
+                  const Divider(height: 1),
+                  _InfoRow(label: 'Total from balance', value: '${P2PTxQKH.formatUnits(totalUnits)} QP'),
+                ],
               ),
             ),
           ],
-          const SizedBox(height: 20),
+          const SizedBox(height: 18),
           FilledButton.icon(
-            style: FilledButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 14)),
+            style: FilledButton.styleFrom(
+              backgroundColor: const Color(0xFF0284C7),
+              foregroundColor: Colors.white,
+              padding: const EdgeInsets.symmetric(vertical: 15),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+            ),
             icon: busy
                 ? const SizedBox(
                     width: 18,
@@ -1222,67 +1300,166 @@ class ReceivePage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
     final acc = accounts.isEmpty ? null : accounts[selectedAccountIndex.clamp(0, accounts.length - 1)];
     return Scaffold(
       appBar: AppBar(title: const Text('Receive QP')),
       body: ListView(
-        padding: const EdgeInsets.all(20),
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
         children: [
-          if (accounts.length > 1) ...[
-            DropdownButtonFormField<int>(
-              value: selectedAccountIndex,
-              decoration: const InputDecoration(
-                labelText: 'Receiving Address',
-                border: OutlineInputBorder(),
+          // Gradient Hero Header
+          Container(
+            decoration: BoxDecoration(
+              gradient: const LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [Color(0xFF064E3B), Color(0xFF047857), Color(0xFF10B981)],
               ),
-              items: List.generate(
-                accounts.length,
-                (i) => DropdownMenuItem(
-                  value: i,
-                  child: Text(
-                    '${accounts[i].label.isEmpty ? 'Addr ${i + 1}' : accounts[i].label} (${_shortAddr(accounts[i].address)})',
+              borderRadius: BorderRadius.circular(20),
+              boxShadow: [
+                BoxShadow(
+                  color: const Color(0xFF10B981).withOpacity(0.26),
+                  blurRadius: 18,
+                  offset: const Offset(0, 8),
+                ),
+              ],
+            ),
+            padding: const EdgeInsets.all(18),
+            child: Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withOpacity(0.16),
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: const Icon(Icons.south_west_rounded, color: Colors.white, size: 26),
+                ),
+                const SizedBox(width: 14),
+                const Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Receive QuickPay',
+                        style: TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.bold),
+                      ),
+                      SizedBox(height: 3),
+                      Text(
+                        'Share your QKH address or QR code to receive QP',
+                        style: TextStyle(color: Colors.white70, fontSize: 12),
+                      ),
+                    ],
                   ),
                 ),
-              ),
-              onChanged: (v) {
-                if (v != null) onSelectAccount(v);
-              },
+              ],
             ),
-            const SizedBox(height: 18),
+          ),
+          const SizedBox(height: 16),
+
+          if (accounts.length > 1) ...[
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+              decoration: BoxDecoration(
+                color: cs.surfaceContainerHighest.withOpacity(0.32),
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: cs.outlineVariant.withOpacity(0.35)),
+              ),
+              child: DropdownButtonFormField<int>(
+                value: selectedAccountIndex,
+                decoration: const InputDecoration(
+                  prefixIcon: Icon(Icons.account_balance_wallet_outlined, size: 20),
+                  labelText: 'Receiving Wallet',
+                  border: InputBorder.none,
+                ),
+                items: List.generate(
+                  accounts.length,
+                  (i) => DropdownMenuItem(
+                    value: i,
+                    child: Text(
+                      '${accounts[i].label.isEmpty ? 'QP-User' : accounts[i].label} (${_shortAddr(accounts[i].address)})',
+                    ),
+                  ),
+                ),
+                onChanged: (v) {
+                  if (v != null) onSelectAccount(v);
+                },
+              ),
+            ),
+            const SizedBox(height: 16),
           ],
+
           if (acc != null) ...[
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.all(20),
-                child: Column(
-                  children: [
-                    Text(
-                      acc.label.isEmpty ? 'QuickPay QKH Address' : acc.label,
-                      style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
+            Container(
+              padding: const EdgeInsets.all(20),
+              decoration: BoxDecoration(
+                color: cs.surfaceContainerHighest.withOpacity(0.32),
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(color: const Color(0xFF10B981).withOpacity(0.38)),
+              ),
+              child: Column(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF10B981).withOpacity(0.16),
+                      borderRadius: BorderRadius.circular(20),
                     ),
-                    const SizedBox(height: 16),
-                    Container(
-                      padding: const EdgeInsets.all(14),
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(16),
+                    child: Text(
+                      acc.label.isEmpty ? 'QP-User' : acc.label,
+                      style: const TextStyle(
+                        color: Color(0xFF10B981),
+                        fontWeight: FontWeight.bold,
+                        fontSize: 13,
                       ),
-                      child: QrImageView(data: acc.address, size: 220),
                     ),
-                    const SizedBox(height: 16),
-                    SelectableText(
+                  ),
+                  const SizedBox(height: 18),
+                  Container(
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(18),
+                      boxShadow: [
+                        BoxShadow(
+                          color: const Color(0xFF10B981).withOpacity(0.22),
+                          blurRadius: 18,
+                        ),
+                      ],
+                    ),
+                    child: QrImageView(data: acc.address, size: 220),
+                  ),
+                  const SizedBox(height: 18),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: cs.surface.withOpacity(0.45),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: cs.outlineVariant.withOpacity(0.3)),
+                    ),
+                    child: SelectableText(
                       acc.address,
                       textAlign: TextAlign.center,
-                      style: const TextStyle(fontFamily: 'monospace', fontSize: 13),
+                      style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
                     ),
-                    const SizedBox(height: 16),
-                    FilledButton.icon(
+                  ),
+                  const SizedBox(height: 16),
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton.icon(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: const Color(0xFF10B981),
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(vertical: 14),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                      ),
                       icon: const Icon(Icons.copy_rounded),
                       label: const Text('Copy Wallet Address'),
                       onPressed: () => onCopy(acc.address),
                     ),
-                  ],
-                ),
+                  ),
+                ],
               ),
             ),
           ],
