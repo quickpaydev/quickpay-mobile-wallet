@@ -1168,14 +1168,14 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
               delta = (page - i).abs().clamp(0.0, 1.0);
             }
             final eased = Curves.easeOutCubic.transform(delta);
-            final opacity = (1.0 - eased * 0.78).clamp(0.15, 1.0);
-            final scale = 1.0 - eased * 0.045;
-            final sigma = eased * 5.5;
+            final opacity = (1.0 - eased * 0.55).clamp(0.35, 1.0);
+            final scale = 1.0 - eased * 0.03;
+            final sigma = eased * 1.8;
             Widget content = Transform.scale(
               scale: scale,
               child: Opacity(opacity: opacity, child: child),
             );
-            if (sigma > 0.15) {
+            if (sigma > 0.1) {
               content = ImageFiltered(
                 imageFilter: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
                 child: content,
