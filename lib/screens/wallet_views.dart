@@ -1378,8 +1378,8 @@ class _QrPayTabViewState extends State<QrPayTabView> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     const Text(
-                      'QR-Pay • QKH-TLV-3S',
-                      style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold),
+                      'QR-Pay',
+                      style: TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.bold),
                     ),
                     const SizedBox(height: 3),
                     Text(
@@ -1398,8 +1398,8 @@ class _QrPayTabViewState extends State<QrPayTabView> {
 
         SegmentedButton<int>(
           segments: const [
-            ButtonSegment(value: 0, icon: Icon(Icons.qr_code_scanner), label: Text('Scan / Accept TLV')),
-            ButtonSegment(value: 1, icon: Icon(Icons.qr_code_2), label: Text('Create QR-Pay TLV')),
+            ButtonSegment(value: 0, icon: Icon(Icons.qr_code_scanner), label: Text('Accept QR-Pay')),
+            ButtonSegment(value: 1, icon: Icon(Icons.qr_code_2), label: Text('Create QR-Pay')),
           ],
           selected: {_mode},
           onSelectionChanged: (s) => setState(() => _mode = s.first),
@@ -1451,7 +1451,7 @@ class _QrPayTabViewState extends State<QrPayTabView> {
                         Expanded(
                           child: _QrActionCard(
                             icon: Icons.content_paste_rounded,
-                            label: 'Paste TLV',
+                            label: 'Paste Code',
                             subtitle: 'From clipboard',
                             color: const Color(0xFF14B8A6),
                             onTap: () async {
@@ -1481,8 +1481,8 @@ class _QrPayTabViewState extends State<QrPayTabView> {
                             style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
                             onChanged: (_) => setState(() {}),
                             decoration: InputDecoration(
-                              labelText: 'QPQR1:... TLV Payload',
-                              hintText: 'Paste QPQR1:0000201... payload here',
+                              labelText: 'QPQR1:... Payment Code',
+                              hintText: 'Paste QPQR1:0000201... code here',
                               filled: true,
                               fillColor: cs.surface.withOpacity(0.5),
                               border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
@@ -1577,89 +1577,171 @@ class _QrPayTabViewState extends State<QrPayTabView> {
                     ),
                   ],
                 )
-              : Container(
+              : Column(
                   key: const ValueKey('qr_create'),
-                  padding: const EdgeInsets.all(16),
-                  decoration: BoxDecoration(
-                    color: cs.surfaceContainerHighest.withOpacity(0.35),
-                    borderRadius: BorderRadius.circular(18),
-                    border: Border.all(color: cs.outlineVariant.withOpacity(0.35)),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Text(
-                        'Create QR-Pay Barcode (Payer)',
-                        style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        'Available: ${widget.balance} QP',
-                        style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
-                      ),
-                      const SizedBox(height: 12),
-                      TextField(
-                        controller: widget.qrToCtrl,
-                        decoration: const InputDecoration(labelText: 'Recipient (Qh...)', border: OutlineInputBorder()),
-                      ),
-                      const SizedBox(height: 12),
-                      TextField(
-                        controller: widget.qrAmtCtrl,
-                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                        decoration: InputDecoration(
-                          labelText: 'Amount (QP)',
-                          border: const OutlineInputBorder(),
-                          suffixIcon: TextButton(
-                            onPressed: () {
-                              widget.qrAmtCtrl.text = widget.balance;
-                              widget.onToggleDeductFee(true);
-                            },
-                            child: const Text('Max'),
-                          ),
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        Text(
+                          'Create QR-Pay',
+                          style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
                         ),
-                      ),
-                      const SizedBox(height: 6),
-                      SwitchListTile(
-                        contentPadding: EdgeInsets.zero,
-                        title: const Text('Deduct fee from amount', style: TextStyle(fontSize: 14)),
-                        subtitle: const Text('Pay fee from available coin balance', style: TextStyle(fontSize: 12)),
-                        value: widget.deductFeeFromAmount,
-                        onChanged: widget.onToggleDeductFee,
-                      ),
-                      const SizedBox(height: 10),
-                      FilledButton.icon(
-                        style: FilledButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 14)),
-                        icon: const Icon(Icons.qr_code_2),
-                        label: const Text('Generate QPQR1 TLV Barcode'),
-                        onPressed: widget.onGenerateQr,
-                      ),
-                      if (widget.generatedQrPayload.isNotEmpty) ...[
-                        const SizedBox(height: 18),
-                        Center(
-                          child: Container(
-                            decoration: BoxDecoration(
-                              color: Colors.white,
-                              borderRadius: BorderRadius.circular(18),
-                              boxShadow: [
-                                BoxShadow(
-                                  color: const Color(0xFF0EA5E9).withOpacity(0.18),
-                                  blurRadius: 16,
-                                ),
-                              ],
-                            ),
-                            padding: const EdgeInsets.all(14),
-                            child: QrImageView(data: widget.generatedQrPayload, size: 220),
+                        const Spacer(),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF22C55E).withOpacity(0.14),
+                            borderRadius: BorderRadius.circular(20),
                           ),
-                        ),
-                        const SizedBox(height: 12),
-                        OutlinedButton.icon(
-                          icon: const Icon(Icons.copy),
-                          label: const Text('Copy QPQR1 Payload'),
-                          onPressed: () => widget.onCopy(widget.generatedQrPayload),
+                          child: Text(
+                            'Avail: ${widget.balance} QP',
+                            style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFF22C55E)),
+                          ),
                         ),
                       ],
-                    ],
-                  ),
+                    ),
+                    const SizedBox(height: 12),
+                    Container(
+                      padding: const EdgeInsets.all(16),
+                      decoration: BoxDecoration(
+                        color: cs.surfaceContainerHighest.withOpacity(0.32),
+                        borderRadius: BorderRadius.circular(18),
+                        border: Border.all(color: cs.outlineVariant.withOpacity(0.35)),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          TextField(
+                            controller: widget.qrToCtrl,
+                            decoration: InputDecoration(
+                              prefixIcon: const Icon(Icons.person_outline_rounded, size: 20),
+                              labelText: 'Recipient (Qh...)',
+                              filled: true,
+                              fillColor: cs.surface.withOpacity(0.45),
+                              border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
+                              suffixIcon: IconButton(
+                                tooltip: 'Paste address',
+                                icon: const Icon(Icons.content_paste_rounded, size: 18),
+                                onPressed: () async {
+                                  final d = await Clipboard.getData('text/plain');
+                                  if (d?.text != null && mounted) {
+                                    setState(() => widget.qrToCtrl.text = d!.text!.trim());
+                                  }
+                                },
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                          TextField(
+                            controller: widget.qrAmtCtrl,
+                            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                            decoration: InputDecoration(
+                              prefixIcon: const Icon(Icons.payments_outlined, size: 20),
+                              labelText: 'Amount (QP)',
+                              filled: true,
+                              fillColor: cs.surface.withOpacity(0.45),
+                              border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
+                              suffixIcon: TextButton(
+                                onPressed: () {
+                                  widget.qrAmtCtrl.text = widget.balance;
+                                  widget.onToggleDeductFee(true);
+                                },
+                                child: const Text('Max'),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                            decoration: BoxDecoration(
+                              color: cs.surface.withOpacity(0.35),
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(color: cs.outlineVariant.withOpacity(0.25)),
+                            ),
+                            child: SwitchListTile(
+                              contentPadding: EdgeInsets.zero,
+                              title: const Text('Deduct fee from amount', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                              subtitle: const Text('Pay fee from available coin balance', style: TextStyle(fontSize: 11)),
+                              value: widget.deductFeeFromAmount,
+                              onChanged: widget.onToggleDeductFee,
+                            ),
+                          ),
+                          const SizedBox(height: 14),
+                          FilledButton.icon(
+                            style: FilledButton.styleFrom(
+                              backgroundColor: const Color(0xFF0EA5E9),
+                              foregroundColor: Colors.white,
+                              padding: const EdgeInsets.symmetric(vertical: 14),
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                            ),
+                            icon: const Icon(Icons.qr_code_2_rounded),
+                            label: const Text('Generate QR-Pay'),
+                            onPressed: widget.onGenerateQr,
+                          ),
+                          if (widget.generatedQrPayload.isNotEmpty) ...[
+                            const SizedBox(height: 18),
+                            Container(
+                              padding: const EdgeInsets.all(16),
+                              decoration: BoxDecoration(
+                                gradient: LinearGradient(
+                                  begin: Alignment.topLeft,
+                                  end: Alignment.bottomRight,
+                                  colors: [
+                                    const Color(0xFF0A2540).withOpacity(0.65),
+                                    const Color(0xFF0369A1).withOpacity(0.40),
+                                  ],
+                                ),
+                                borderRadius: BorderRadius.circular(18),
+                                border: Border.all(color: const Color(0xFF38BDF8).withOpacity(0.45)),
+                              ),
+                              child: Column(
+                                children: [
+                                  const Row(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    children: [
+                                      Icon(Icons.qr_code_2_rounded, color: Color(0xFF38BDF8), size: 18),
+                                      SizedBox(width: 6),
+                                      Text(
+                                        'Ready to Scan',
+                                        style: TextStyle(fontWeight: FontWeight.bold, color: Colors.white, fontSize: 13),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 12),
+                                  Container(
+                                    decoration: BoxDecoration(
+                                      color: Colors.white,
+                                      borderRadius: BorderRadius.circular(16),
+                                      boxShadow: [
+                                        BoxShadow(
+                                          color: const Color(0xFF0EA5E9).withOpacity(0.24),
+                                          blurRadius: 18,
+                                        ),
+                                      ],
+                                    ),
+                                    padding: const EdgeInsets.all(14),
+                                    child: QrImageView(data: widget.generatedQrPayload, size: 210),
+                                  ),
+                                  const SizedBox(height: 12),
+                                  OutlinedButton.icon(
+                                    style: OutlinedButton.styleFrom(
+                                      foregroundColor: Colors.white,
+                                      side: BorderSide(color: Colors.white.withOpacity(0.45)),
+                                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                                    ),
+                                    icon: const Icon(Icons.copy_rounded, size: 16),
+                                    label: const Text('Copy Payment Code'),
+                                    onPressed: () => widget.onCopy(widget.generatedQrPayload),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ],
                 ),
         ),
       ],
