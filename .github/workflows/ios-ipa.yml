@@ -33,7 +33,14 @@ jobs:
           flutter test
 
       - name: Build unsigned iOS app
-        run: flutter build ios --release --no-codesign
+        run: flutter build ios --release --no-codesign 2>&1 | tee build_ios.log
+
+      - name: Upload iOS build log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: iOS-Build-Log
+          path: build_ios.log
 
       - name: Package unsigned IPA for AltStore / Sideloadly
         run: |

@@ -104,7 +104,6 @@ class WalletStore {
   bool locked = false;
   String _activePassphrase = '';
   String _saltHex = '';
-  String _verifierHex = '';
 
   Future<void> load() async {
     final raw = await _secure.read(key: _storageKey);
@@ -255,7 +254,6 @@ class WalletStore {
     final ct = _xorStream(keys[0], Uint8List.fromList(nonce), pt);
     final mac = QuickPayCrypto.sha3_256([...keys[1], ...nonce, ...ct]);
     _saltHex = QuickPayCrypto.bytesToHex(salt);
-    _verifierHex = QuickPayCrypto.hash256Hex(keys[0]);
     await _secure.write(
       key: _storageKey,
       value: jsonEncode({
@@ -288,7 +286,6 @@ class WalletStore {
     final pt = _xorStream(keys[0], nonce, ct);
     final list = jsonDecode(utf8.decode(pt)) as List;
     _saltHex = root['salt'].toString();
-    _verifierHex = QuickPayCrypto.hash256Hex(keys[0]);
     return list.map((e) => WalletAccount.fromJson(Map<String, dynamic>.from(e as Map))).toList();
   }
 }
