@@ -1,0 +1,186 @@
+import 'dart:convert';
+import 'dart:typed_data';
+import '../crypto/quickpay_crypto.dart';
+
+class P2PTxQKH {
+  static const String qrMutualScript = '515201';
+  static const String standardScript = '76a91400';
+
+  final String from;
+  final String to;
+  final String amount;
+  final String fee;
+  final int nonce;
+  final String script;
+  final String pubkey;
+  String sig;
+
+  P2PTxQKH({
+    required this.from,
+    required this.to,
+    required this.amount,
+    required this.fee,
+    required this.nonce,
+    required this.script,
+    required this.pubkey,
+    this.sig = '',
+  });
+
+  bool get isQrMutual => script == qrMutualScript;
+
+  static String formatFixed8(String input) {
+    final s = input.trim();
+    if (s.isEmpty) throw const FormatException('Empty decimal');
+    final parts = s.split('.');
+    if (parts.length > 2) throw const FormatException('Invalid decimal');
+    final whole = BigInt.parse(parts[0].isEmpty ? '0' : parts[0]);
+    final fracRaw = parts.length == 2 ? parts[1] : '';
+    final fracPadded = fracRaw.padRight(8, '0').substring(0, 8);
+    return '$whole.$fracPadded';
+  }
+
+  Map<String, dynamic> toSigningJson() => {
+        'amount': amount,
+        'fee': fee,
+        'from': from,
+        'nonce': nonce,
+        'pubkey': pubkey,
+        'script': script,
+        'to': to,
+      };
+
+  String signingPayloadJson() => jsonEncode(toSigningJson());
+
+  List<int> signingPayloadBytes() => utf8.encode(signingPayloadJson());
+
+  Map<String, dynamic> toJson() => {
+        'amount': amount,
+        'fee': fee,
+        'from': from,
+        'nonce': nonce,
+        'pubkey': pubkey,
+        'script': script,
+        'sig': sig,
+        'to': to,
+      };
+
+  String canonicalJson() => jsonEncode(toJson());
+
+  String txId() => QuickPayCrypto.hash256HexUtf8(canonicalJson());
+
+  void sign(Uint8List privateKey) {
+    sig = QuickPayCrypto.signEd25519Qp(privateKey, signingPayloadBytes());
+  }
+
+  void counterSignRecipient(Uint8List recipientPrivKey, String recipientPubkeyHex) {
+    if (!isQrMutual) {
+      throw StateError('Transaction is not a 2-party QR mutual payment');
+    }
+    if (!QuickPayCrypto.verifyEd25519Qp(pubkey, signingPayloadBytes(), sig)) {
+      throw StateError('Payer signature in QR is invalid');
+    }
+    if (QuickPayCrypto.deriveQkhAddress(QuickPayCrypto.hexToBytes(recipientPubkeyHex)) != to) {
+      throw StateError('Recipient pubkey does not match transaction destination');
+    }
+    final aTxId = txId();
+    final bSig = QuickPayCrypto.signEd25519Qp(recipientPrivKey, utf8.encode(aTxId));
+    sig = '$sig$recipientPubkeyHex$bSig';
+  }
+
+  bool verifySignature() {
+    if (!isQrMutual) {
+      return QuickPayCrypto.verifyEd25519Qp(pubkey, signingPayloadBytes(), sig);
+    }
+    if (sig.length != 322 && sig.length != 320 && sig.length != 386) return false;
+    final aSig = sig.substring(0, 128);
+    final bPubLen = sig.length - 256;
+    final bPub = sig.substring(128, 128 + bPubLen);
+    final bSig = sig.substring(128 + bPubLen);
+    if (!QuickPayCrypto.verifyEd25519Qp(pubkey, signingPayloadBytes(), aSig)) {
+      return false;
+    }
+    try {
+      if (QuickPayCrypto.deriveQkhAddress(QuickPayCrypto.hexToBytes(bPub)) != to) {
+        return false;
+      }
+    } catch (_) {
+      return false;
+    }
+    final txA = P2PTxQKH(
+      from: from,
+      to: to,
+      amount: amount,
+      fee: fee,
+      nonce: nonce,
+      script: script,
+      pubkey: pubkey,
+      sig: aSig,
+    );
+    return QuickPayCrypto.verifyEd25519Qp(bPub, utf8.encode(txA.txId()), bSig);
+  }
+
+  String toQrPayload() {
+    String tlv(String tag, String val) {
+      if (val.length > 999) {
+        throw ArgumentError('TLV field exceeds 999 bytes for tag $tag');
+      }
+      return '$tag${val.length.toString().padLeft(3, '0')}$val';
+    }
+
+    final body = tlv('00', '01') +
+        tlv('01', amount) +
+        tlv('02', fee) +
+        tlv('03', from) +
+        tlv('04', nonce.toString()) +
+        tlv('05', pubkey) +
+        tlv('06', script) +
+        tlv('07', sig) +
+        tlv('08', to);
+    final crc = QuickPayCrypto.hash256HexUtf8('${body}63004').substring(0, 4);
+    return 'QPQR1:$body${tlv('63', crc)}';
+  }
+
+  static P2PTxQKH fromQrPayload(String qrPayload) {
+    final raw = qrPayload.trim();
+    if (!raw.startsWith('QPQR1:') || raw.length <= 6) {
+      throw const FormatException('Invalid QuickPay QR payload prefix');
+    }
+    final body = raw.substring(6);
+    final fields = <String, String>{};
+    var pos = 0;
+    var crcPos = -1;
+    while (pos < body.length) {
+      if (pos + 5 > body.length) throw const FormatException('Truncated TLV');
+      final tag = body.substring(pos, pos + 2);
+      final lenStr = body.substring(pos + 2, pos + 5);
+      final len = int.parse(lenStr);
+      if (pos + 5 + len > body.length) throw const FormatException('TLV out of bounds');
+      if (fields.containsKey(tag)) throw FormatException('Duplicate TLV tag: $tag');
+      if (tag == '63') crcPos = pos;
+      fields[tag] = body.substring(pos + 5, pos + 5 + len);
+      pos += 5 + len;
+    }
+    for (final req in ['00', '01', '02', '03', '04', '05', '06', '07', '08', '63']) {
+      if (!fields.containsKey(req)) throw FormatException('Missing tag: $req');
+    }
+    if (fields['00'] != '01') throw const FormatException('Unsupported QPQR1 version');
+    if (crcPos < 0 || crcPos + 9 != body.length) {
+      throw const FormatException('Tag 63 must be final 4-byte field');
+    }
+    final expectedCrc =
+        QuickPayCrypto.hash256HexUtf8('${body.substring(0, crcPos)}63004').substring(0, 4);
+    if (fields['63'] != expectedCrc) {
+      throw const FormatException('QPQR1 checksum mismatch');
+    }
+    return P2PTxQKH(
+      from: fields['03']!,
+      to: fields['08']!,
+      amount: fields['01']!,
+      fee: fields['02']!,
+      nonce: int.parse(fields['04']!),
+      script: fields['06']!,
+      pubkey: fields['05']!,
+      sig: fields['07']!,
+    );
+  }
+}

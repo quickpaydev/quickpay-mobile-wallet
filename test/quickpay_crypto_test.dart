@@ -1,0 +1,46 @@
+import 'dart:convert';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:quickpay_mobile/crypto/quickpay_crypto.dart';
+import 'package:quickpay_mobile/models/quickpay_tx.dart';
+
+void main() {
+  test('QuickPay Ed25519-QP keypair, QKH address, and QPQR1 roundtrip', () {
+    final privA = QuickPayCrypto.generatePrivateKey();
+    final pubA = QuickPayCrypto.derivePublicKey(privA);
+    expect(pubA.length, 33);
+    expect(pubA[0], 0x02);
+    final addrA = QuickPayCrypto.deriveQkhAddress(pubA);
+    expect(QuickPayCrypto.isValidQkhAddress(addrA), isTrue);
+
+    final privB = QuickPayCrypto.generatePrivateKey();
+    final pubB = QuickPayCrypto.derivePublicKey(privB);
+    final addrB = QuickPayCrypto.deriveQkhAddress(pubB);
+
+    final tx = P2PTxQKH(
+      from: addrA,
+      to: addrB,
+      amount: '10.00000000',
+      fee: '0.00076000',
+      nonce: 0,
+      script: P2PTxQKH.qrMutualScript,
+      pubkey: QuickPayCrypto.bytesToHex(pubA),
+    );
+    tx.sign(privA);
+    expect(tx.verifySignature(), isFalse);
+
+    final qrPayload = tx.toQrPayload();
+    expect(qrPayload.startsWith('QPQR1:'), isTrue);
+
+    final scanned = P2PTxQKH.fromQrPayload(qrPayload);
+    scanned.counterSignRecipient(privB, QuickPayCrypto.bytesToHex(pubB));
+    expect(scanned.verifySignature(), isTrue);
+  });
+
+  test('SHA3-256 empty vector matches NIST', () {
+    final digest = QuickPayCrypto.bytesToHex(QuickPayCrypto.sha3_256(utf8.encode('')));
+    expect(
+      digest,
+      'a7ffc6f8bf1ed76651c14756a061d662f580ff4de43b49fa82d80a4b80f8434a',
+    );
+  });
+}

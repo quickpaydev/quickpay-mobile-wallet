@@ -1,0 +1,45 @@
+name: Build QuickPay iOS IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  build-ios:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+
+      - name: Bootstrap iOS platform files if missing
+        run: |
+          if [ ! -d "ios" ]; then
+            flutter create --platforms=ios,android --org com.quickpay.wallet --project-name quickpay_mobile .
+          fi
+          /usr/libexec/PlistBuddy -c "Add :NSCameraUsageDescription string 'QuickPay Wallet uses the camera to scan QPQR1 payment barcodes.'" ios/Runner/Info.plist || \
+          /usr/libexec/PlistBuddy -c "Set :NSCameraUsageDescription 'QuickPay Wallet uses the camera to scan QPQR1 payment barcodes.'" ios/Runner/Info.plist
+
+      - name: Install dependencies and run tests
+        run: |
+          flutter pub get
+          flutter test
+
+      - name: Build unsigned iOS app
+        run: flutter build ios --release --no-codesign
+
+      - name: Package unsigned IPA for AltStore / Sideloadly
+        run: |
+          mkdir -p build/ipa/Payload
+          cp -r build/ios/iphoneos/Runner.app build/ipa/Payload/
+          cd build/ipa
+          zip -r QuickPayWallet-unsigned.ipa Payload
+
+      - name: Upload QuickPayWallet-unsigned.ipa
+        uses: actions/upload-artifact@v4
+        with:
+          name: QuickPayWallet-iOS-IPA
+          path: build/ipa/QuickPayWallet-unsigned.ipa

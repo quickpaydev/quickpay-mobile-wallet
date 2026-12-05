@@ -1,0 +1,294 @@
+import 'dart:convert';
+import 'dart:typed_data';
+import 'package:flutter/material.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import '../crypto/quickpay_crypto.dart';
+
+class WalletAccount {
+  final String label;
+  final String address;
+  final String pubkeyHex;
+  String privkeyHex;
+
+  WalletAccount({
+    required this.label,
+    required this.address,
+    required this.pubkeyHex,
+    required this.privkeyHex,
+  });
+
+  Map<String, dynamic> toJson() => {
+        'label': label,
+        'address': address,
+        'pubkey': pubkeyHex,
+        'privkey': privkeyHex,
+      };
+
+  Map<String, dynamic> toPublicJson() => {
+        'label': label,
+        'address': address,
+        'pubkey': pubkeyHex,
+      };
+
+  factory WalletAccount.fromJson(Map<String, dynamic> j) => WalletAccount(
+        label: j['label']?.toString() ?? '',
+        address: j['address']?.toString() ?? '',
+        pubkeyHex: j['pubkey']?.toString() ?? '',
+        privkeyHex: j['privkey']?.toString() ?? '',
+      );
+}
+
+class PassphraseStrength {
+  final double progress;
+  final int level;
+  final String label;
+  final Color color;
+
+  const PassphraseStrength(this.progress, this.level, this.label, this.color);
+}
+
+PassphraseStrength evaluatePassphraseStrength(String pass) {
+  if (pass.isEmpty) {
+    return const PassphraseStrength(
+      0.05,
+      0,
+      'Insecure (Empty passphrase - vulnerable to hacking)',
+      Color(0xFFDC2626),
+    );
+  }
+  var hasLower = false, hasUpper = false, hasDigit = false, hasSym = false;
+  for (final code in pass.runes) {
+    final ch = String.fromCharCode(code);
+    if (RegExp(r'[a-z]').hasMatch(ch)) {
+      hasLower = true;
+    } else if (RegExp(r'[A-Z]').hasMatch(ch)) {
+      hasUpper = true;
+    } else if (RegExp(r'[0-9]').hasMatch(ch)) {
+      hasDigit = true;
+    } else {
+      hasSym = true;
+    }
+  }
+  final classes = (hasLower ? 1 : 0) + (hasUpper ? 1 : 0) + (hasDigit ? 1 : 0) + (hasSym ? 1 : 0);
+  final len = pass.length;
+  if (len < 8 || (classes <= 1 && len < 12)) {
+    return PassphraseStrength(
+      ((len * 3 + classes * 4) / 100.0).clamp(0.10, 0.35),
+      0,
+      'Weak / Insecure (Vulnerable to hacking - use 12+ mixed chars)',
+      const Color(0xFFDC2626),
+    );
+  }
+  if ((len >= 12 && classes >= 3) || (len >= 16 && classes >= 2)) {
+    return PassphraseStrength(
+      ((75 + (len - 12) * 2 + classes * 3) / 100.0).clamp(0.75, 1.0),
+      2,
+      'Strong (High level of security)',
+      const Color(0xFF16A34A),
+    );
+  }
+  return PassphraseStrength(
+    ((45 + (len - 8) * 3 + classes * 5) / 100.0).clamp(0.45, 0.70),
+    1,
+    'Moderate (Add length and uppercase/digits/symbols)',
+    const Color(0xFFCA8A04),
+  );
+}
+
+class WalletStore {
+  static const _storageKey = 'quickpay_wallet_v2';
+  final FlutterSecureStorage _secure = const FlutterSecureStorage();
+
+  List<WalletAccount> accounts = [];
+  bool encrypted = false;
+  bool locked = false;
+  String _activePassphrase = '';
+  String _saltHex = '';
+  String _verifierHex = '';
+
+  Future<void> load() async {
+    final raw = await _secure.read(key: _storageKey);
+    if (raw == null || raw.isEmpty) {
+      accounts = [];
+      encrypted = false;
+      locked = false;
+      return;
+    }
+    final root = jsonDecode(raw) as Map<String, dynamic>;
+    if (root['encrypted'] == true) {
+      encrypted = true;
+      locked = true;
+      _saltHex = root['salt']?.toString() ?? '';
+      final pubList = (root['addresses'] as List? ?? []);
+      accounts = pubList.map((e) => WalletAccount.fromJson(Map<String, dynamic>.from(e as Map))).toList();
+    } else {
+      encrypted = false;
+      locked = false;
+      final list = (root['keys'] as List? ?? []);
+      accounts = list.map((e) => WalletAccount.fromJson(Map<String, dynamic>.from(e as Map))).toList();
+    }
+  }
+
+  Future<void> save() async {
+    if (encrypted && (locked || _activePassphrase.isEmpty)) return;
+    if (encrypted) {
+      await _saveEncrypted(_activePassphrase);
+    } else {
+      await _secure.write(
+        key: _storageKey,
+        value: jsonEncode({
+          'version': 1,
+          'encrypted': false,
+          'keys': accounts.map((a) => a.toJson()).toList(),
+        }),
+      );
+    }
+  }
+
+  WalletAccount createNewAccount({String label = ''}) {
+    final priv = QuickPayCrypto.generatePrivateKey();
+    final pub = QuickPayCrypto.derivePublicKey(priv);
+    final addr = QuickPayCrypto.deriveQkhAddress(pub);
+    final acc = WalletAccount(
+      label: label,
+      address: addr,
+      pubkeyHex: QuickPayCrypto.bytesToHex(pub),
+      privkeyHex: QuickPayCrypto.bytesToHex(priv),
+    );
+    accounts.add(acc);
+    return acc;
+  }
+
+  WalletAccount importPrivateKey(String privHex, {String label = ''}) {
+    final priv = QuickPayCrypto.hexToBytes(privHex);
+    if (priv.length != 32 || priv.every((b) => b == 0)) {
+      throw const FormatException('Private key must be 32 non-zero bytes (64 hex chars)');
+    }
+    final pub = QuickPayCrypto.derivePublicKey(priv);
+    final addr = QuickPayCrypto.deriveQkhAddress(pub);
+    final existing = accounts.where((a) => a.address == addr).toList();
+    if (existing.isNotEmpty) return existing.first;
+    final acc = WalletAccount(
+      label: label,
+      address: addr,
+      pubkeyHex: QuickPayCrypto.bytesToHex(pub),
+      privkeyHex: QuickPayCrypto.bytesToHex(priv),
+    );
+    accounts.add(acc);
+    return acc;
+  }
+
+  Future<void> encryptAndLock(String passphrase) async {
+    encrypted = true;
+    _activePassphrase = passphrase;
+    locked = false;
+    await _saveEncrypted(passphrase);
+    lockNow();
+  }
+
+  void lockNow() {
+    if (!encrypted) return;
+    for (final a in accounts) {
+      a.privkeyHex = '';
+    }
+    _activePassphrase = '';
+    locked = true;
+  }
+
+  Future<void> unlock(String passphrase) async {
+    final raw = await _secure.read(key: _storageKey);
+    if (raw == null) throw StateError('No wallet data stored');
+    final root = jsonDecode(raw) as Map<String, dynamic>;
+    final dec = _decryptRoot(root, passphrase);
+    accounts = dec;
+    _activePassphrase = passphrase;
+    locked = false;
+  }
+
+  Future<WalletAccount> verifyPassphraseForExport(String passphrase, String address) async {
+    final raw = await _secure.read(key: _storageKey);
+    if (raw == null) throw StateError('No wallet data stored');
+    final root = jsonDecode(raw) as Map<String, dynamic>;
+    final dec = _decryptRoot(root, passphrase);
+    return dec.firstWhere(
+      (a) => a.address == address,
+      orElse: () => throw StateError('Address not found in encrypted wallet'),
+    );
+  }
+
+  static List<Uint8List> _deriveKeys(String passphrase, Uint8List salt) {
+    final passBytes = utf8.encode(passphrase);
+    var st = QuickPayCrypto.sha3_512([...salt, ...passBytes]);
+    for (var i = 0; i < 20000; i++) {
+      st = QuickPayCrypto.sha3_512([...st, ...salt, ...passBytes]);
+    }
+    return [Uint8List.fromList(st.sublist(0, 32)), Uint8List.fromList(st.sublist(32, 64))];
+  }
+
+  static Uint8List _xorStream(Uint8List encKey, Uint8List nonce, Uint8List input) {
+    final out = Uint8List(input.length);
+    var counter = 0;
+    var off = 0;
+    while (off < input.length) {
+      final ctr = [
+        (counter >> 24) & 0xff,
+        (counter >> 16) & 0xff,
+        (counter >> 8) & 0xff,
+        counter & 0xff,
+      ];
+      final ks = QuickPayCrypto.sha3_256([...encKey, ...nonce, ...ctr]);
+      final chunk = (input.length - off < 32) ? input.length - off : 32;
+      for (var i = 0; i < chunk; i++) {
+        out[off + i] = input[off + i] ^ ks[i];
+      }
+      off += chunk;
+      counter++;
+    }
+    return out;
+  }
+
+  Future<void> _saveEncrypted(String passphrase) async {
+    final salt = QuickPayCrypto.generatePrivateKey().sublist(0, 16);
+    final nonce = QuickPayCrypto.generatePrivateKey().sublist(0, 16);
+    final keys = _deriveKeys(passphrase, Uint8List.fromList(salt));
+    final pt = Uint8List.fromList(utf8.encode(jsonEncode(accounts.map((a) => a.toJson()).toList())));
+    final ct = _xorStream(keys[0], Uint8List.fromList(nonce), pt);
+    final mac = QuickPayCrypto.sha3_256([...keys[1], ...nonce, ...ct]);
+    _saltHex = QuickPayCrypto.bytesToHex(salt);
+    _verifierHex = QuickPayCrypto.hash256Hex(keys[0]);
+    await _secure.write(
+      key: _storageKey,
+      value: jsonEncode({
+        'version': 2,
+        'encrypted': true,
+        'kdf': 'QP-SHA3-512-20K',
+        'salt': _saltHex,
+        'nonce': QuickPayCrypto.bytesToHex(nonce),
+        'mac': QuickPayCrypto.bytesToHex(mac),
+        'ciphertext': QuickPayCrypto.bytesToHex(ct),
+        'addresses': accounts.map((a) => a.toPublicJson()).toList(),
+      }),
+    );
+  }
+
+  List<WalletAccount> _decryptRoot(Map<String, dynamic> root, String passphrase) {
+    final salt = QuickPayCrypto.hexToBytes(root['salt'].toString());
+    final nonce = QuickPayCrypto.hexToBytes(root['nonce'].toString());
+    final ct = QuickPayCrypto.hexToBytes(root['ciphertext'].toString());
+    final expectedMac = QuickPayCrypto.hexToBytes(root['mac'].toString());
+    final keys = _deriveKeys(passphrase, salt);
+    final actualMac = QuickPayCrypto.sha3_256([...keys[1], ...nonce, ...ct]);
+    var diff = expectedMac.length == 32 ? 0 : 1;
+    if (expectedMac.length == 32) {
+      for (var i = 0; i < 32; i++) {
+        diff |= (actualMac[i] ^ expectedMac[i]);
+      }
+    }
+    if (diff != 0) throw const FormatException('Incorrect wallet passphrase');
+    final pt = _xorStream(keys[0], nonce, ct);
+    final list = jsonDecode(utf8.decode(pt)) as List;
+    _saltHex = root['salt'].toString();
+    _verifierHex = QuickPayCrypto.hash256Hex(keys[0]);
+    return list.map((e) => WalletAccount.fromJson(Map<String, dynamic>.from(e as Map))).toList();
+  }
+}
