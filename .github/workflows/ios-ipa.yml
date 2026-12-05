@@ -23,6 +23,9 @@ jobs:
           fi
           /usr/libexec/PlistBuddy -c "Add :NSCameraUsageDescription string 'QuickPay Wallet uses the camera to scan QPQR1 payment barcodes.'" ios/Runner/Info.plist || \
           /usr/libexec/PlistBuddy -c "Set :NSCameraUsageDescription 'QuickPay Wallet uses the camera to scan QPQR1 payment barcodes.'" ios/Runner/Info.plist
+          sed -i '' "s/# platform :ios, '12.0'/platform :ios, '15.0'/" ios/Podfile || true
+          sed -i '' "s/platform :ios, '12.0'/platform :ios, '15.0'/" ios/Podfile || true
+          sed -i '' "s/IPHONEOS_DEPLOYMENT_TARGET = 12.0;/IPHONEOS_DEPLOYMENT_TARGET = 15.0;/g" ios/Runner.xcodeproj/project.pbxproj || true
 
       - name: Install dependencies and run tests
         run: |
