@@ -198,123 +198,20 @@ class HomeDashboardView extends StatelessWidget {
           ),
           const SizedBox(height: 14),
 
-          // 2 & 3. Active Balance Card + Address Information + Hide Toggle
-          Container(
-            decoration: BoxDecoration(
-              gradient: const LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [Color(0xFF0A2540), Color(0xFF0369A1), Color(0xFF0284C7)],
-              ),
-              borderRadius: BorderRadius.circular(20),
-              boxShadow: [
-                BoxShadow(
-                  color: const Color(0xFF0284C7).withOpacity(0.28),
-                  blurRadius: 18,
-                  offset: const Offset(0, 8),
-                ),
-              ],
-            ),
-            padding: const EdgeInsets.all(18),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    const Text(
-                      'Active QP Balance',
-                      style: TextStyle(color: Colors.white70, fontSize: 13, fontWeight: FontWeight.w500),
-                    ),
-                    const Spacer(),
-                    IconButton(
-                      visualDensity: VisualDensity.compact,
-                      tooltip: hideBalance ? 'Show balance' : 'Hide balance',
-                      icon: Icon(
-                        hideBalance ? Icons.visibility_off_outlined : Icons.visibility_outlined,
-                        color: Colors.white,
-                        size: 20,
-                      ),
-                      onPressed: onToggleHideBalance,
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  hideBalance ? '•••••••• QP' : '$balance QP',
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 28,
-                    fontWeight: FontWeight.bold,
-                    letterSpacing: -0.5,
-                  ),
-                ),
-                if (hasPending || hasImmature) ...[
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 6,
-                    children: [
-                      if (hasPending)
-                        _BalancePill(
-                          label: hideBalance ? 'Pending: ••••' : 'Pending: $pendingFormatted',
-                          color: const Color(0xFFF59E0B),
-                        ),
-                      if (hasImmature)
-                        _BalancePill(
-                          label: hideBalance ? 'Immature: ••••' : 'Immature: $immatureBalance QP',
-                          color: const Color(0xFFA855F7),
-                        ),
-                    ],
-                  ),
-                ],
-                const SizedBox(height: 14),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                  decoration: BoxDecoration(
-                    color: Colors.black.withOpacity(0.24),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Row(
-                    children: [
-                      const Icon(Icons.account_balance_wallet_outlined, color: Colors.white70, size: 16),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          acc != null ? _shortAddr(acc.address) : 'No Address',
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontFamily: 'monospace',
-                            fontSize: 12,
-                          ),
-                        ),
-                      ),
-                      if (accounts.length > 1)
-                        PopupMenuButton<int>(
-                          tooltip: 'Switch address',
-                          icon: const Icon(Icons.swap_horiz, color: Colors.white70, size: 18),
-                          onSelected: onSelectAccount,
-                          itemBuilder: (_) => List.generate(
-                            accounts.length,
-                            (i) => PopupMenuItem(
-                              value: i,
-                              child: Text(
-                                '${accounts[i].label.isEmpty ? 'Addr ${i + 1}' : accounts[i].label} (${_shortAddr(accounts[i].address)})',
-                              ),
-                            ),
-                          ),
-                        ),
-                      if (acc != null)
-                        IconButton(
-                          visualDensity: VisualDensity.compact,
-                          tooltip: 'Copy address',
-                          icon: const Icon(Icons.copy_rounded, color: Colors.white, size: 17),
-                          onPressed: () => onCopy(acc.address),
-                        ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
+          // 2 & 3. Swipeable Active Balance Card + Odometer Animation + Hide Toggle
+          _SwipeableBalanceCard(
+            accounts: accounts,
+            selectedAccountIndex: selectedAccountIndex,
+            balance: balance,
+            immatureBalance: immatureBalance,
+            pendingDeltaUnits: pendingDeltaUnits,
+            pendingFormatted: pendingFormatted,
+            hasPending: hasPending,
+            hasImmature: hasImmature,
+            hideBalance: hideBalance,
+            onToggleHideBalance: onToggleHideBalance,
+            onSelectAccount: onSelectAccount,
+            onCopy: onCopy,
           ),
           const SizedBox(height: 20),
 
@@ -406,6 +303,296 @@ class HomeDashboardView extends StatelessWidget {
             ...txs.take(4).map((t) => _TxTileCard(tx: t, hideBalance: hideBalance, onTap: () => onInspectTx(t))),
         ],
       ),
+    );
+  }
+}
+
+class _SwipeableBalanceCard extends StatefulWidget {
+  final List<WalletAccount> accounts;
+  final int selectedAccountIndex;
+  final String balance;
+  final String immatureBalance;
+  final BigInt pendingDeltaUnits;
+  final String pendingFormatted;
+  final bool hasPending;
+  final bool hasImmature;
+  final bool hideBalance;
+  final VoidCallback onToggleHideBalance;
+  final ValueChanged<int> onSelectAccount;
+  final ValueChanged<String> onCopy;
+
+  const _SwipeableBalanceCard({
+    required this.accounts,
+    required this.selectedAccountIndex,
+    required this.balance,
+    required this.immatureBalance,
+    required this.pendingDeltaUnits,
+    required this.pendingFormatted,
+    required this.hasPending,
+    required this.hasImmature,
+    required this.hideBalance,
+    required this.onToggleHideBalance,
+    required this.onSelectAccount,
+    required this.onCopy,
+  });
+
+  @override
+  State<_SwipeableBalanceCard> createState() => _SwipeableBalanceCardState();
+}
+
+class _SwipeableBalanceCardState extends State<_SwipeableBalanceCard> {
+  late PageController _pageCtrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _pageCtrl = PageController(initialPage: widget.selectedAccountIndex);
+  }
+
+  @override
+  void didUpdateWidget(covariant _SwipeableBalanceCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.selectedAccountIndex != oldWidget.selectedAccountIndex &&
+        _pageCtrl.hasClients &&
+        _pageCtrl.page?.round() != widget.selectedAccountIndex) {
+      _pageCtrl.animateToPage(
+        widget.selectedAccountIndex,
+        duration: const Duration(milliseconds: 280),
+        curve: Curves.easeOutCubic,
+      );
+    }
+  }
+
+  @override
+  void dispose() {
+    _pageCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final count = widget.accounts.isEmpty ? 1 : widget.accounts.length;
+    final hasExtras = widget.hasPending || widget.hasImmature;
+    final cardHeight = 168.0 + (hasExtras ? 34.0 : 0.0) + (count > 1 ? 18.0 : 0.0);
+
+    return SizedBox(
+      height: cardHeight,
+      child: PageView.builder(
+        controller: _pageCtrl,
+        itemCount: count,
+        onPageChanged: (idx) {
+          if (idx != widget.selectedAccountIndex) {
+            widget.onSelectAccount(idx);
+          }
+        },
+        itemBuilder: (_, idx) {
+          final acc = widget.accounts.isEmpty ? null : widget.accounts[idx];
+          final isActive = idx == widget.selectedAccountIndex;
+          return Container(
+            margin: const EdgeInsets.symmetric(horizontal: 2),
+            decoration: BoxDecoration(
+              gradient: const LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [Color(0xFF0A2540), Color(0xFF0369A1), Color(0xFF0284C7)],
+              ),
+              borderRadius: BorderRadius.circular(20),
+              boxShadow: [
+                BoxShadow(
+                  color: const Color(0xFF0284C7).withOpacity(0.28),
+                  blurRadius: 18,
+                  offset: const Offset(0, 8),
+                ),
+              ],
+            ),
+            padding: const EdgeInsets.all(18),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Text(
+                      acc?.label.isNotEmpty == true ? 'Active QP Balance • ${acc!.label}' : 'Active QP Balance',
+                      style: const TextStyle(color: Colors.white70, fontSize: 13, fontWeight: FontWeight.w500),
+                    ),
+                    const Spacer(),
+                    IconButton(
+                      visualDensity: VisualDensity.compact,
+                      tooltip: widget.hideBalance ? 'Show balance' : 'Hide balance',
+                      icon: Icon(
+                        widget.hideBalance ? Icons.visibility_off_outlined : Icons.visibility_outlined,
+                        color: Colors.white,
+                        size: 20,
+                      ),
+                      onPressed: widget.onToggleHideBalance,
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                _SpeedometerBalanceText(
+                  balance: isActive ? widget.balance : '0.00000000',
+                  hideBalance: widget.hideBalance,
+                ),
+                if (isActive && hasExtras) ...[
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [
+                      if (widget.hasPending)
+                        _BalancePill(
+                          label: widget.hideBalance ? 'Pending: ••••' : 'Pending: ${widget.pendingFormatted}',
+                          color: const Color(0xFFF59E0B),
+                        ),
+                      if (widget.hasImmature)
+                        _BalancePill(
+                          label: widget.hideBalance ? 'Immature: ••••' : 'Immature: ${widget.immatureBalance} QP',
+                          color: const Color(0xFFA855F7),
+                        ),
+                    ],
+                  ),
+                ],
+                const Spacer(),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: Colors.black.withOpacity(0.24),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.account_balance_wallet_outlined, color: Colors.white70, size: 16),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          acc != null ? _shortAddr(acc.address) : 'No Address',
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontFamily: 'monospace',
+                            fontSize: 12,
+                          ),
+                        ),
+                      ),
+                      if (acc != null)
+                        IconButton(
+                          visualDensity: VisualDensity.compact,
+                          tooltip: 'Copy address',
+                          icon: const Icon(Icons.copy_rounded, color: Colors.white, size: 17),
+                          onPressed: () => widget.onCopy(acc.address),
+                        ),
+                    ],
+                  ),
+                ),
+                if (count > 1) ...[
+                  const SizedBox(height: 10),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: List.generate(
+                      count,
+                      (i) => AnimatedContainer(
+                        duration: const Duration(milliseconds: 220),
+                        margin: const EdgeInsets.symmetric(horizontal: 3),
+                        height: 5,
+                        width: i == widget.selectedAccountIndex ? 16 : 5,
+                        decoration: BoxDecoration(
+                          color: i == widget.selectedAccountIndex ? Colors.white : Colors.white38,
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _SpeedometerBalanceText extends StatefulWidget {
+  final String balance;
+  final bool hideBalance;
+
+  const _SpeedometerBalanceText({
+    required this.balance,
+    required this.hideBalance,
+  });
+
+  @override
+  State<_SpeedometerBalanceText> createState() => _SpeedometerBalanceTextState();
+}
+
+class _SpeedometerBalanceTextState extends State<_SpeedometerBalanceText>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+  late BigInt _fromUnits;
+  late BigInt _toUnits;
+
+  @override
+  void initState() {
+    super.initState();
+    _fromUnits = P2PTxQKH.parseUnits(widget.balance);
+    _toUnits = _fromUnits;
+    _ctrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 900),
+    );
+  }
+
+  @override
+  void didUpdateWidget(covariant _SpeedometerBalanceText oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final nextUnits = P2PTxQKH.parseUnits(widget.balance);
+    if (nextUnits != _toUnits) {
+      _fromUnits = _currentAnimatedUnits();
+      _toUnits = nextUnits;
+      _ctrl.forward(from: 0);
+    }
+  }
+
+  BigInt _currentAnimatedUnits() {
+    if (!_ctrl.isAnimating && _ctrl.value == 0) return _toUnits;
+    final t = Curves.easeOutCubic.transform(_ctrl.value);
+    final scaled = BigInt.from((t * 10000).round());
+    return _fromUnits + ((_toUnits - _fromUnits) * scaled) ~/ BigInt.from(10000);
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (widget.hideBalance) {
+      return const Text(
+        '•••••••• QP',
+        style: TextStyle(
+          color: Colors.white,
+          fontSize: 28,
+          fontWeight: FontWeight.bold,
+          letterSpacing: -0.5,
+        ),
+      );
+    }
+    return AnimatedBuilder(
+      animation: _ctrl,
+      builder: (_, __) {
+        final units = _ctrl.isAnimating ? _currentAnimatedUnits() : _toUnits;
+        return Text(
+          '${P2PTxQKH.formatUnits(units)} QP',
+          style: const TextStyle(
+            color: Colors.white,
+            fontSize: 28,
+            fontWeight: FontWeight.bold,
+            letterSpacing: -0.5,
+            fontFeatures: [FontFeature.tabularFigures()],
+          ),
+        );
+      },
     );
   }
 }
