@@ -1303,6 +1303,7 @@ class _QrPayTabViewState extends State<QrPayTabView> {
 
   @override
   Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
     P2PTxQKH? parsedPreview;
     String? parseError;
     final rawIn = widget.qrInputCtrl.text.trim();
@@ -1315,8 +1316,60 @@ class _QrPayTabViewState extends State<QrPayTabView> {
     }
 
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
       children: [
+        // Hero Header Card matching Home aesthetic
+        Container(
+          decoration: BoxDecoration(
+            gradient: const LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [Color(0xFF0A2540), Color(0xFF0369A1), Color(0xFF0EA5E9)],
+            ),
+            borderRadius: BorderRadius.circular(20),
+            boxShadow: [
+              BoxShadow(
+                color: const Color(0xFF0EA5E9).withOpacity(0.26),
+                blurRadius: 18,
+                offset: const Offset(0, 8),
+              ),
+            ],
+          ),
+          padding: const EdgeInsets.all(18),
+          child: Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: Colors.white.withOpacity(0.16),
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: const Icon(Icons.qr_code_scanner_rounded, color: Colors.white, size: 28),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'QR-Pay • QKH-TLV-3S',
+                      style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      _mode == 0
+                          ? 'Scan or paste a QPQR1 payload to counter-sign & settle'
+                          : 'Generate a signed QPQR1 barcode for instant payment',
+                      style: const TextStyle(color: Colors.white70, fontSize: 12),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 16),
+
         SegmentedButton<int>(
           segments: const [
             ButtonSegment(value: 0, icon: Icon(Icons.qr_code_scanner), label: Text('Scan / Accept TLV')),
@@ -1326,139 +1379,189 @@ class _QrPayTabViewState extends State<QrPayTabView> {
           onSelectionChanged: (s) => setState(() => _mode = s.first),
         ),
         const SizedBox(height: 16),
-        if (_mode == 0) ...[
-          Text(
-            'Accept QR-Pay Payment (QKH-TLV-3S)',
-            style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
-          ),
-          const SizedBox(height: 8),
-          Row(
-            children: [
-              Expanded(
-                child: OutlinedButton.icon(
-                  icon: const Icon(Icons.camera_alt_outlined),
-                  label: const Text('Scan Camera'),
-                  onPressed: widget.onScanCamera,
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: OutlinedButton.icon(
-                  icon: const Icon(Icons.paste),
-                  label: const Text('Paste TLV'),
-                  onPressed: () async {
-                    final d = await Clipboard.getData('text/plain');
-                    if (d?.text != null) {
-                      setState(() => widget.qrInputCtrl.text = d!.text!.trim());
-                    }
-                  },
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          TextField(
-            controller: widget.qrInputCtrl,
-            maxLines: 3,
-            onChanged: (_) => setState(() {}),
-            decoration: const InputDecoration(
-              labelText: 'QPQR1:... TLV Payload',
-              border: OutlineInputBorder(),
-            ),
-          ),
-          const SizedBox(height: 10),
-          if (parsedPreview != null)
-            Card(
-              color: const Color(0xFF16A34A).withOpacity(0.10),
-              child: Padding(
-                padding: const EdgeInsets.all(12),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Row(
-                      children: [
-                        Icon(Icons.verified, color: Color(0xFF22C55E), size: 18),
-                        SizedBox(width: 6),
-                        Text('Valid QPQR1 TLV Payload', style: TextStyle(fontWeight: FontWeight.bold)),
+
+        AnimatedSwitcher(
+          duration: const Duration(milliseconds: 240),
+          switchInCurve: Curves.easeOutCubic,
+          switchOutCurve: Curves.easeInCubic,
+          child: _mode == 0
+              ? Container(
+                  key: const ValueKey('qr_accept'),
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: cs.surfaceContainerHighest.withOpacity(0.35),
+                    borderRadius: BorderRadius.circular(18),
+                    border: Border.all(color: cs.outlineVariant.withOpacity(0.35)),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(
+                        'Accept QR-Pay Payment',
+                        style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
+                      ),
+                      const SizedBox(height: 12),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              icon: const Icon(Icons.camera_alt_outlined),
+                              label: const Text('Scan Camera'),
+                              onPressed: widget.onScanCamera,
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              icon: const Icon(Icons.paste),
+                              label: const Text('Paste TLV'),
+                              onPressed: () async {
+                                final d = await Clipboard.getData('text/plain');
+                                if (d?.text != null) {
+                                  setState(() => widget.qrInputCtrl.text = d!.text!.trim());
+                                }
+                              },
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      TextField(
+                        controller: widget.qrInputCtrl,
+                        maxLines: 3,
+                        onChanged: (_) => setState(() {}),
+                        decoration: const InputDecoration(
+                          labelText: 'QPQR1:... TLV Payload',
+                          border: OutlineInputBorder(),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      if (parsedPreview != null)
+                        Container(
+                          padding: const EdgeInsets.all(14),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF16A34A).withOpacity(0.12),
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(color: const Color(0xFF22C55E).withOpacity(0.45)),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Row(
+                                children: [
+                                  Icon(Icons.verified, color: Color(0xFF22C55E), size: 18),
+                                  SizedBox(width: 6),
+                                  Text('Valid QPQR1 TLV Payload', style: TextStyle(fontWeight: FontWeight.bold)),
+                                ],
+                              ),
+                              const SizedBox(height: 8),
+                              _InfoRow(label: 'Amount', value: '${parsedPreview.amount} QP'),
+                              _InfoRow(label: 'Fee', value: '${parsedPreview.fee} QP'),
+                              _InfoRow(label: 'From', value: _shortAddr(parsedPreview.from)),
+                              _InfoRow(label: 'To', value: _shortAddr(parsedPreview.to)),
+                            ],
+                          ),
+                        )
+                      else if (parseError != null)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 8),
+                          child: Text(parseError, style: const TextStyle(color: Color(0xFFEF4444), fontSize: 12)),
+                        ),
+                      const SizedBox(height: 14),
+                      FilledButton.icon(
+                        style: FilledButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 14)),
+                        icon: const Icon(Icons.check_circle_outline),
+                        label: const Text('Counter-Sign & Broadcast'),
+                        onPressed: widget.onAcceptBroadcast,
+                      ),
+                    ],
+                  ),
+                )
+              : Container(
+                  key: const ValueKey('qr_create'),
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: cs.surfaceContainerHighest.withOpacity(0.35),
+                    borderRadius: BorderRadius.circular(18),
+                    border: Border.all(color: cs.outlineVariant.withOpacity(0.35)),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(
+                        'Create QR-Pay Barcode (Payer)',
+                        style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        'Available: ${widget.balance} QP',
+                        style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+                      ),
+                      const SizedBox(height: 12),
+                      TextField(
+                        controller: widget.qrToCtrl,
+                        decoration: const InputDecoration(labelText: 'Recipient (Qh...)', border: OutlineInputBorder()),
+                      ),
+                      const SizedBox(height: 12),
+                      TextField(
+                        controller: widget.qrAmtCtrl,
+                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                        decoration: InputDecoration(
+                          labelText: 'Amount (QP)',
+                          border: const OutlineInputBorder(),
+                          suffixIcon: TextButton(
+                            onPressed: () {
+                              widget.qrAmtCtrl.text = widget.balance;
+                              widget.onToggleDeductFee(true);
+                            },
+                            child: const Text('Max'),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('Deduct fee from amount', style: TextStyle(fontSize: 14)),
+                        subtitle: const Text('Pay fee from available coin balance', style: TextStyle(fontSize: 12)),
+                        value: widget.deductFeeFromAmount,
+                        onChanged: widget.onToggleDeductFee,
+                      ),
+                      const SizedBox(height: 10),
+                      FilledButton.icon(
+                        style: FilledButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 14)),
+                        icon: const Icon(Icons.qr_code_2),
+                        label: const Text('Generate QPQR1 TLV Barcode'),
+                        onPressed: widget.onGenerateQr,
+                      ),
+                      if (widget.generatedQrPayload.isNotEmpty) ...[
+                        const SizedBox(height: 18),
+                        Center(
+                          child: Container(
+                            decoration: BoxDecoration(
+                              color: Colors.white,
+                              borderRadius: BorderRadius.circular(18),
+                              boxShadow: [
+                                BoxShadow(
+                                  color: const Color(0xFF0EA5E9).withOpacity(0.18),
+                                  blurRadius: 16,
+                                ),
+                              ],
+                            ),
+                            padding: const EdgeInsets.all(14),
+                            child: QrImageView(data: widget.generatedQrPayload, size: 220),
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        OutlinedButton.icon(
+                          icon: const Icon(Icons.copy),
+                          label: const Text('Copy QPQR1 Payload'),
+                          onPressed: () => widget.onCopy(widget.generatedQrPayload),
+                        ),
                       ],
-                    ),
-                    const SizedBox(height: 6),
-                    Text('Amount: ${parsedPreview.amount} QP'),
-                    Text('Fee: ${parsedPreview.fee} QP  •  Nonce: ${parsedPreview.nonce}'),
-                    Text('From: ${_shortAddr(parsedPreview.from)}'),
-                    Text('To: ${_shortAddr(parsedPreview.to)}'),
-                  ],
+                    ],
+                  ),
                 ),
-              ),
-            )
-          else if (parseError != null)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: Text(parseError, style: const TextStyle(color: Color(0xFFEF4444), fontSize: 12)),
-            ),
-          const SizedBox(height: 10),
-          FilledButton.icon(
-            icon: const Icon(Icons.check_circle_outline),
-            label: const Text('Counter-Sign & Broadcast'),
-            onPressed: widget.onAcceptBroadcast,
-          ),
-        ] else ...[
-          Text(
-            'Create QR-Pay Payment Barcode (Payer)',
-            style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
-          ),
-          const SizedBox(height: 10),
-          TextField(
-            controller: widget.qrToCtrl,
-            decoration: const InputDecoration(labelText: 'Recipient (Qh...)', border: OutlineInputBorder()),
-          ),
-          const SizedBox(height: 10),
-          TextField(
-            controller: widget.qrAmtCtrl,
-            keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            decoration: InputDecoration(
-              labelText: 'Amount (QP)',
-              border: const OutlineInputBorder(),
-              suffixIcon: TextButton(
-                onPressed: () {
-                  widget.qrAmtCtrl.text = widget.balance;
-                  widget.onToggleDeductFee(true);
-                },
-                child: const Text('Max'),
-              ),
-            ),
-          ),
-          const SizedBox(height: 6),
-          SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            title: const Text('Deduct fee from amount', style: TextStyle(fontSize: 14)),
-            subtitle: const Text('Pay fee from available coin balance', style: TextStyle(fontSize: 12)),
-            value: widget.deductFeeFromAmount,
-            onChanged: widget.onToggleDeductFee,
-          ),
-          const SizedBox(height: 8),
-          FilledButton.icon(
-            icon: const Icon(Icons.qr_code_2),
-            label: const Text('Generate QPQR1 TLV Barcode'),
-            onPressed: widget.onGenerateQr,
-          ),
-          if (widget.generatedQrPayload.isNotEmpty) ...[
-            const SizedBox(height: 16),
-            Center(
-              child: Container(
-                decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14)),
-                padding: const EdgeInsets.all(14),
-                child: QrImageView(data: widget.generatedQrPayload, size: 220),
-              ),
-            ),
-            const SizedBox(height: 10),
-            OutlinedButton.icon(
-              icon: const Icon(Icons.copy),
-              label: const Text('Copy QPQR1 Payload'),
-              onPressed: () => widget.onCopy(widget.generatedQrPayload),
-            ),
-          ],
-        ],
+        ),
       ],
     );
   }

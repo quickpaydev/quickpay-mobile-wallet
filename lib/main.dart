@@ -1201,86 +1201,164 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
   }
 
   Widget _buildAccountTab() {
+    final cs = Theme.of(context).colorScheme;
+    final acc = _activeAccount;
+    final activeColors = cardPalettes[(_cardColorMap[acc?.address ?? ''] ?? 0) % cardPalettes.length];
     final secText = !_store.encrypted
         ? 'Unencrypted (Insecure)'
         : (_store.locked ? 'Encrypted & Locked' : 'Encrypted (Unlocked)');
     final secColor = !_store.encrypted
-        ? const Color(0xFFDC2626)
-        : (_store.locked ? const Color(0xFF16A34A) : const Color(0xFF0284C7));
+        ? const Color(0xFFEF4444)
+        : (_store.locked ? const Color(0xFF22C55E) : const Color(0xFF38BDF8));
 
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
       children: [
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Icon(_store.locked ? Icons.lock : Icons.shield_outlined, color: secColor),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        'Security: $secText',
-                        style: TextStyle(color: secColor, fontWeight: FontWeight.bold),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    FilledButton.tonalIcon(
-                      icon: Icon(_store.locked ? Icons.lock_open : Icons.lock, size: 16),
-                      label: Text(!_store.encrypted
-                          ? 'Encrypt & Lock'
-                          : (_store.locked ? 'Unlock' : 'Lock')),
-                      onPressed: _openEncryptOrLockDialog,
-                    ),
-                    OutlinedButton.icon(
-                      icon: const Icon(Icons.vpn_key, size: 16),
-                      label: const Text('Export Keys'),
-                      onPressed: _exportKeys,
-                    ),
-                    OutlinedButton.icon(
-                      icon: const Icon(Icons.add, size: 16),
-                      label: const Text('New Address'),
-                      onPressed: () async {
-                        if (!await _ensureUnlocked()) return;
-                        _store.createNewAccount(label: 'Addr ${_store.accounts.length + 1}');
-                        await _store.save();
-                        await _ensureCardColorsForAccounts();
-                        await _selectAccount(_store.accounts.length - 1);
-                      },
-                    ),
-                    OutlinedButton.icon(
-                      icon: const Icon(Icons.key, size: 16),
-                      label: const Text('Import Key'),
-                      onPressed: _importPrivateKeyDialog,
-                    ),
-                  ],
-                ),
-              ],
+        // Hero Wallet & Security Card matching Home
+        Container(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: activeColors,
             ),
+            borderRadius: BorderRadius.circular(20),
+            boxShadow: [
+              BoxShadow(
+                color: activeColors.last.withOpacity(0.28),
+                blurRadius: 18,
+                offset: const Offset(0, 8),
+              ),
+            ],
+          ),
+          padding: const EdgeInsets.all(18),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withOpacity(0.16),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Icon(_store.locked ? Icons.lock : Icons.shield_outlined, color: Colors.white, size: 22),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          acc?.label.isNotEmpty == true ? acc!.label : 'QP-User',
+                          style: const TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.bold),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          secText,
+                          style: TextStyle(color: secColor, fontSize: 12, fontWeight: FontWeight.w600),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (acc != null)
+                    IconButton(
+                      tooltip: 'Rename wallet',
+                      icon: const Icon(Icons.edit_outlined, color: Colors.white70, size: 19),
+                      onPressed: () => _renameAccountDialog(_selectedAccountIndex),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 14),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  FilledButton.tonalIcon(
+                    icon: Icon(_store.locked ? Icons.lock_open : Icons.lock, size: 16),
+                    label: Text(!_store.encrypted
+                        ? 'Encrypt & Lock'
+                        : (_store.locked ? 'Unlock' : 'Lock')),
+                    onPressed: _openEncryptOrLockDialog,
+                  ),
+                  OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: Colors.white,
+                      side: BorderSide(color: Colors.white.withOpacity(0.45)),
+                    ),
+                    icon: const Icon(Icons.vpn_key, size: 16),
+                    label: const Text('Export Keys'),
+                    onPressed: _exportKeys,
+                  ),
+                  OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: Colors.white,
+                      side: BorderSide(color: Colors.white.withOpacity(0.45)),
+                    ),
+                    icon: const Icon(Icons.add, size: 16),
+                    label: const Text('New Address'),
+                    onPressed: () async {
+                      if (!await _ensureUnlocked()) return;
+                      _store.createNewAccount(label: 'Addr ${_store.accounts.length + 1}');
+                      await _store.save();
+                      await _ensureCardColorsForAccounts();
+                      await _selectAccount(_store.accounts.length - 1);
+                    },
+                  ),
+                  OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: Colors.white,
+                      side: BorderSide(color: Colors.white.withOpacity(0.45)),
+                    ),
+                    icon: const Icon(Icons.key, size: 16),
+                    label: const Text('Import Key'),
+                    onPressed: _importPrivateKeyDialog,
+                  ),
+                ],
+              ),
+            ],
           ),
         ),
-        const SizedBox(height: 12),
-        Text('Wallet Addresses', style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold)),
-        const SizedBox(height: 6),
+        const SizedBox(height: 20),
+
+        Text(
+          'Wallet Addresses',
+          style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
+        ),
+        const SizedBox(height: 8),
         ...List.generate(_store.accounts.length, (i) {
           final a = _store.accounts[i];
           final active = i == _selectedAccountIndex;
-          return Card(
-            child: ListTile(
-              leading: Icon(
-                active ? Icons.radio_button_checked : Icons.radio_button_unchecked,
-                color: active ? Theme.of(context).colorScheme.primary : null,
+          final pal = cardPalettes[(_cardColorMap[a.address] ?? i) % cardPalettes.length];
+          return Container(
+            margin: const EdgeInsets.only(bottom: 8),
+            decoration: BoxDecoration(
+              color: cs.surfaceContainerHighest.withOpacity(active ? 0.55 : 0.30),
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(
+                color: active ? pal.last.withOpacity(0.7) : cs.outlineVariant.withOpacity(0.35),
+                width: active ? 1.4 : 1,
               ),
-              title: Text(a.label.isEmpty ? 'QP-User' : a.label),
+            ),
+            child: ListTile(
+              leading: Container(
+                width: 34,
+                height: 34,
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(colors: pal),
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(
+                  active ? Icons.check_rounded : Icons.account_balance_wallet_outlined,
+                  color: Colors.white,
+                  size: 18,
+                ),
+              ),
+              title: Text(
+                a.label.isEmpty ? 'QP-User' : a.label,
+                style: const TextStyle(fontWeight: FontWeight.w600),
+              ),
               subtitle: Text(a.address, style: const TextStyle(fontFamily: 'monospace', fontSize: 11)),
               trailing: Row(
                 mainAxisSize: MainAxisSize.min,
@@ -1301,62 +1379,83 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
             ),
           );
         }),
-        const SizedBox(height: 14),
-        SwitchListTile(
-          title: const Text('Dark Mode'),
-          value: widget.darkMode,
-          onChanged: widget.onToggleDark,
+        const SizedBox(height: 18),
+
+        Text(
+          'Node & Preferences',
+          style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
         ),
-        const SizedBox(height: 10),
-        TextField(
-          controller: _rpcUrlCtrl,
-          decoration: const InputDecoration(labelText: 'Node RPC URL', border: OutlineInputBorder()),
-        ),
-        const SizedBox(height: 10),
-        TextField(
-          controller: _rpcTokenCtrl,
-          obscureText: true,
-          decoration: const InputDecoration(labelText: 'RPC Bearer Token', border: OutlineInputBorder()),
-        ),
-        const SizedBox(height: 10),
-        TextField(
-          controller: _explorerUrlCtrl,
-          decoration: const InputDecoration(labelText: 'Explorer API URL', border: OutlineInputBorder()),
-        ),
-        const SizedBox(height: 14),
-        FilledButton(
-          onPressed: () async {
-            final prefs = await SharedPreferences.getInstance();
-            _rpc.rpcUrl = _rpcUrlCtrl.text.trim();
-            _rpc.rpcToken = _rpcTokenCtrl.text.trim();
-            _rpc.explorerUrl = _explorerUrlCtrl.text.trim();
-            await prefs.setString('rpc_url', _rpc.rpcUrl);
-            await prefs.setString('rpc_token', _rpc.rpcToken);
-            await prefs.setString('explorer_url', _rpc.explorerUrl);
-            _showSnack('Settings saved');
-            await _refreshBalance();
-          },
-          child: const Text('Save & Reconnect'),
-        ),
-        const SizedBox(height: 12),
-        OutlinedButton.icon(
-          icon: const Icon(Icons.replay),
-          label: const Text('Replay Welcome / Onboarding'),
-          onPressed: () async {
-            final prefs = await SharedPreferences.getInstance();
-            await prefs.setBool('onboarding_completed', false);
-            if (!mounted) return;
-            Navigator.of(context).pushReplacement(
-              MaterialPageRoute<void>(
-                builder: (_) => OnboardingScreen(
-                  homeBuilder: () => WalletHomeScreen(
-                    darkMode: widget.darkMode,
-                    onToggleDark: widget.onToggleDark,
-                  ),
-                ),
+        const SizedBox(height: 8),
+        Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: cs.surfaceContainerHighest.withOpacity(0.35),
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(color: cs.outlineVariant.withOpacity(0.35)),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Dark Mode'),
+                value: widget.darkMode,
+                onChanged: widget.onToggleDark,
               ),
-            );
-          },
+              const SizedBox(height: 10),
+              TextField(
+                controller: _rpcUrlCtrl,
+                decoration: const InputDecoration(labelText: 'Node RPC URL', border: OutlineInputBorder()),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: _rpcTokenCtrl,
+                obscureText: true,
+                decoration: const InputDecoration(labelText: 'RPC Bearer Token', border: OutlineInputBorder()),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: _explorerUrlCtrl,
+                decoration: const InputDecoration(labelText: 'Explorer API URL', border: OutlineInputBorder()),
+              ),
+              const SizedBox(height: 14),
+              FilledButton(
+                style: FilledButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 14)),
+                onPressed: () async {
+                  final prefs = await SharedPreferences.getInstance();
+                  _rpc.rpcUrl = _rpcUrlCtrl.text.trim();
+                  _rpc.rpcToken = _rpcTokenCtrl.text.trim();
+                  _rpc.explorerUrl = _explorerUrlCtrl.text.trim();
+                  await prefs.setString('rpc_url', _rpc.rpcUrl);
+                  await prefs.setString('rpc_token', _rpc.rpcToken);
+                  await prefs.setString('explorer_url', _rpc.explorerUrl);
+                  _showSnack('Settings saved');
+                  await _refreshBalance();
+                },
+                child: const Text('Save & Reconnect'),
+              ),
+              const SizedBox(height: 10),
+              OutlinedButton.icon(
+                icon: const Icon(Icons.replay),
+                label: const Text('Replay Welcome / Onboarding'),
+                onPressed: () async {
+                  final prefs = await SharedPreferences.getInstance();
+                  await prefs.setBool('onboarding_completed', false);
+                  if (!mounted) return;
+                  Navigator.of(context).pushReplacement(
+                    MaterialPageRoute<void>(
+                      builder: (_) => OnboardingScreen(
+                        homeBuilder: () => WalletHomeScreen(
+                          darkMode: widget.darkMode,
+                          onToggleDark: widget.onToggleDark,
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ],
+          ),
         ),
       ],
     );
