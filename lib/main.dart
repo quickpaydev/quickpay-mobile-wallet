@@ -80,6 +80,7 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
   bool _isOnline = false;
   bool _hideBalance = false;
   bool _sendingTx = false;
+  bool _deductFeeFromAmount = true;
 
   String _balance = '0.00000000';
   String _immature = '0.00000000';
@@ -478,6 +479,25 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
     );
   }
 
+  String get _versionTag => _overviewInfo['version_tag']?.toString() ?? '01';
+  int get _p2pPort => (_overviewInfo['p2p_port'] as num?)?.toInt() ?? 11151;
+
+  (String, String) _resolveFeeInclusiveAmount(String rawAmt, String rawFee) {
+    final enteredUnits = P2PTxQKH.parseUnits(P2PTxQKH.formatFixed8(rawAmt));
+    final feeUnits = P2PTxQKH.parseUnits(P2PTxQKH.formatFixed8(rawFee));
+    final availUnits = P2PTxQKH.parseUnits(_balance);
+    final shouldDeduct = _deductFeeFromAmount ||
+        (enteredUnits > feeUnits && enteredUnits <= availUnits && (enteredUnits + feeUnits) > availUnits);
+    final sendUnits = shouldDeduct ? (enteredUnits - feeUnits) : enteredUnits;
+    if (sendUnits <= BigInt.zero) {
+      throw const FormatException('Amount must be greater than the network fee');
+    }
+    if (availUnits > BigInt.zero && (sendUnits + feeUnits) > availUnits) {
+      throw FormatException('Insufficient balance (available: $_balance QP)');
+    }
+    return (P2PTxQKH.formatUnits(sendUnits), P2PTxQKH.formatUnits(feeUnits));
+  }
+
   Future<bool> _sendStandardTx() async {
     if (!await _ensureUnlocked()) return false;
     final acc = _activeAccount;
@@ -488,8 +508,7 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
       if (!QuickPayCrypto.isValidQkhAddress(toAddr)) {
         throw const FormatException('Invalid recipient QKH address');
       }
-      final amt = P2PTxQKH.formatFixed8(_sendAmtCtrl.text);
-      final fee = P2PTxQKH.formatFixed8(_sendFeeCtrl.text);
+      final (amt, fee) = _resolveFeeInclusiveAmount(_sendAmtCtrl.text, _sendFeeCtrl.text);
       final addrInfo = await _rpc.getAddressInfo(acc.address, page: 1, limit: 1);
       final nextNonce = (addrInfo['nonce'] as num?)?.toInt() ?? _nonce;
 
@@ -503,7 +522,7 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
         pubkey: acc.pubkeyHex,
       );
       tx.sign(QuickPayCrypto.hexToBytes(acc.privkeyHex));
-      final txid = await _rpc.sendRawTransaction(tx);
+      final txid = await _rpc.sendRawTransaction(tx, versionTag: _versionTag, p2pPort: _p2pPort);
       _showSnack('Broadcasted: $txid');
       await _refreshBalance();
       return true;
@@ -524,8 +543,8 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
       if (!QuickPayCrypto.isValidQkhAddress(toAddr)) {
         throw const FormatException('Invalid recipient QKH address');
       }
-      final amt = P2PTxQKH.formatFixed8(_qrAmtCtrl.text);
-      final fee = await _rpc.estimateFee(blocks: 1, weight: 380);
+      final estFee = await _rpc.estimateFee(blocks: 1, weight: 380);
+      final (amt, fee) = _resolveFeeInclusiveAmount(_qrAmtCtrl.text, estFee);
       final addrInfo = await _rpc.getAddressInfo(acc.address, page: 1, limit: 1);
       final nextNonce = (addrInfo['nonce'] as num?)?.toInt() ?? _nonce;
 
@@ -568,7 +587,7 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
     try {
       final tx = P2PTxQKH.fromQrPayload(_qrInputCtrl.text);
       tx.counterSignRecipient(QuickPayCrypto.hexToBytes(acc.privkeyHex), acc.pubkeyHex);
-      final txid = await _rpc.sendRawTransaction(tx);
+      final txid = await _rpc.sendRawTransaction(tx, versionTag: _versionTag, p2pPort: _p2pPort);
       _showSnack('QR-Pay accepted & broadcast: $txid');
       await _refreshBalance();
     } catch (e) {
@@ -588,6 +607,11 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
             amtCtrl: _sendAmtCtrl,
             feeCtrl: _sendFeeCtrl,
             busy: _sendingTx,
+            deductFeeFromAmount: _deductFeeFromAmount,
+            onToggleDeductFee: (v) {
+              setState(() => _deductFeeFromAmount = v);
+              setPageState(() {});
+            },
             onEstimateFee: () async {
               final fee = await _rpc.estimateFee(blocks: 1, weight: 360);
               _sendFeeCtrl.text = fee;
@@ -819,6 +843,9 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
         qrToCtrl: _qrToCtrl,
         qrAmtCtrl: _qrAmtCtrl,
         qrInputCtrl: _qrInputCtrl,
+        balance: _balance,
+        deductFeeFromAmount: _deductFeeFromAmount,
+        onToggleDeductFee: (v) => setState(() => _deductFeeFromAmount = v),
         generatedQrPayload: _generatedQrPayload,
         onGenerateQr: _generateQrPayment,
         onScanCamera: () => _scanQrWithCamera(addressMode: false),

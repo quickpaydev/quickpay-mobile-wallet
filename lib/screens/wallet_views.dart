@@ -572,6 +572,8 @@ class SendPage extends StatelessWidget {
   final TextEditingController amtCtrl;
   final TextEditingController feeCtrl;
   final bool busy;
+  final bool deductFeeFromAmount;
+  final ValueChanged<bool> onToggleDeductFee;
   final VoidCallback onEstimateFee;
   final Future<void> Function() onScanRecipient;
   final Future<void> Function() onSend;
@@ -584,6 +586,8 @@ class SendPage extends StatelessWidget {
     required this.amtCtrl,
     required this.feeCtrl,
     required this.busy,
+    required this.deductFeeFromAmount,
+    required this.onToggleDeductFee,
     required this.onEstimateFee,
     required this.onScanRecipient,
     required this.onSend,
@@ -591,6 +595,20 @@ class SendPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    BigInt enteredUnits = BigInt.zero;
+    BigInt feeUnits = BigInt.zero;
+    try {
+      enteredUnits = P2PTxQKH.parseUnits(amtCtrl.text);
+    } catch (_) {}
+    try {
+      feeUnits = P2PTxQKH.parseUnits(feeCtrl.text);
+    } catch (_) {}
+    final availUnits = P2PTxQKH.parseUnits(balance);
+    final autoDeduct = deductFeeFromAmount ||
+        (enteredUnits > feeUnits && enteredUnits <= availUnits && (enteredUnits + feeUnits) > availUnits);
+    final recvUnits = autoDeduct ? (enteredUnits - feeUnits) : enteredUnits;
+    final totalUnits = recvUnits + feeUnits;
+
     return Scaffold(
       appBar: AppBar(title: const Text('Send QP')),
       body: ListView(
@@ -654,15 +672,24 @@ class SendPage extends StatelessWidget {
           TextField(
             controller: amtCtrl,
             keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            decoration: const InputDecoration(
+            onChanged: (_) => (context as Element).markNeedsBuild(),
+            decoration: InputDecoration(
               labelText: 'Amount (QP)',
-              border: OutlineInputBorder(),
+              border: const OutlineInputBorder(),
+              suffixIcon: TextButton(
+                onPressed: () {
+                  amtCtrl.text = balance;
+                  onToggleDeductFee(true);
+                },
+                child: const Text('Max'),
+              ),
             ),
           ),
           const SizedBox(height: 12),
           TextField(
             controller: feeCtrl,
             keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            onChanged: (_) => (context as Element).markNeedsBuild(),
             decoration: InputDecoration(
               labelText: 'Network Fee (QP)',
               border: const OutlineInputBorder(),
@@ -672,6 +699,32 @@ class SendPage extends StatelessWidget {
               ),
             ),
           ),
+          const SizedBox(height: 8),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Deduct fee from amount', style: TextStyle(fontSize: 14)),
+            subtitle: const Text('Pay fee from available coin balance', style: TextStyle(fontSize: 12)),
+            value: deductFeeFromAmount,
+            onChanged: onToggleDeductFee,
+          ),
+          if (enteredUnits > BigInt.zero) ...[
+            const SizedBox(height: 8),
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Column(
+                  children: [
+                    _InfoRow(
+                      label: 'Recipient receives',
+                      value: recvUnits > BigInt.zero ? '${P2PTxQKH.formatUnits(recvUnits)} QP' : 'Invalid (<= fee)',
+                    ),
+                    _InfoRow(label: 'Network fee', value: '${P2PTxQKH.formatUnits(feeUnits)} QP'),
+                    _InfoRow(label: 'Total from balance', value: '${P2PTxQKH.formatUnits(totalUnits)} QP'),
+                  ],
+                ),
+              ),
+            ),
+          ],
           const SizedBox(height: 20),
           FilledButton.icon(
             icon: busy
@@ -780,6 +833,9 @@ class QrPayTabView extends StatefulWidget {
   final TextEditingController qrToCtrl;
   final TextEditingController qrAmtCtrl;
   final TextEditingController qrInputCtrl;
+  final String balance;
+  final bool deductFeeFromAmount;
+  final ValueChanged<bool> onToggleDeductFee;
   final String generatedQrPayload;
   final Future<void> Function() onGenerateQr;
   final Future<void> Function() onScanCamera;
@@ -791,6 +847,9 @@ class QrPayTabView extends StatefulWidget {
     required this.qrToCtrl,
     required this.qrAmtCtrl,
     required this.qrInputCtrl,
+    required this.balance,
+    required this.deductFeeFromAmount,
+    required this.onToggleDeductFee,
     required this.generatedQrPayload,
     required this.onGenerateQr,
     required this.onScanCamera,
@@ -920,9 +979,27 @@ class _QrPayTabViewState extends State<QrPayTabView> {
           TextField(
             controller: widget.qrAmtCtrl,
             keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            decoration: const InputDecoration(labelText: 'Amount (QP)', border: OutlineInputBorder()),
+            decoration: InputDecoration(
+              labelText: 'Amount (QP)',
+              border: const OutlineInputBorder(),
+              suffixIcon: TextButton(
+                onPressed: () {
+                  widget.qrAmtCtrl.text = widget.balance;
+                  widget.onToggleDeductFee(true);
+                },
+                child: const Text('Max'),
+              ),
+            ),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 6),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Deduct fee from amount', style: TextStyle(fontSize: 14)),
+            subtitle: const Text('Pay fee from available coin balance', style: TextStyle(fontSize: 12)),
+            value: widget.deductFeeFromAmount,
+            onChanged: widget.onToggleDeductFee,
+          ),
+          const SizedBox(height: 8),
           FilledButton.icon(
             icon: const Icon(Icons.qr_code_2),
             label: const Text('Generate QPQR1 TLV Barcode'),

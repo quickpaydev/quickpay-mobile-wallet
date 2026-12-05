@@ -1,4 +1,7 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 import '../models/quickpay_tx.dart';
 
@@ -95,8 +98,99 @@ class QuickPayRpcClient {
     return '0.00076000';
   }
 
-  Future<String> sendRawTransaction(P2PTxQKH tx) async {
-    final res = await callRpc('sendrawtransaction', {'tx': tx.toJson()});
-    return (res as Map)['tx_id']?.toString() ?? tx.txId();
+  Future<String> sendRawTransaction(P2PTxQKH tx, {String versionTag = '01', int p2pPort = 11151}) async {
+    if (rpcToken.trim().isNotEmpty) {
+      try {
+        final res = await callRpc('sendrawtransaction', {'tx': tx.toJson()}).timeout(const Duration(seconds: 5));
+        return (res as Map)['tx_id']?.toString() ?? tx.txId();
+      } catch (_) {}
+    }
+    return broadcastViaP2p(tx, versionTag: versionTag, p2pPort: p2pPort);
+  }
+
+  static Uint8List encodeP2PMessage(String command, String payload) {
+    final cmd8 = command.padRight(8, ' ').substring(0, 8);
+    final payloadBytes = utf8.encode(payload);
+    final len8 = payloadBytes.length.toString().padLeft(8, '0');
+    final header = ascii.encode('QKP2$cmd8$len8');
+    final out = Uint8List(header.length + payloadBytes.length);
+    out.setRange(0, header.length, header);
+    out.setRange(header.length, out.length, payloadBytes);
+    return out;
+  }
+
+  Future<String> broadcastViaP2p(
+    P2PTxQKH tx, {
+    String versionTag = '01',
+    int p2pPort = 11151,
+  }) async {
+    var host = Uri.tryParse(explorerUrl)?.host ?? '';
+    if (host.isEmpty) {
+      host = Uri.tryParse(rpcUrl)?.host ?? '';
+    }
+    if (host.isEmpty) {
+      host = 's4.natbox.io';
+    }
+
+    final socket = await Socket.connect(host, p2pPort, timeout: const Duration(seconds: 6));
+    final verackCompleter = Completer<void>();
+    final buffer = <int>[];
+    late StreamSubscription<Uint8List> sub;
+
+    sub = socket.listen(
+      (chunk) {
+        buffer.addAll(chunk);
+        while (buffer.length >= 20) {
+          final magic = String.fromCharCodes(buffer.sublist(0, 4));
+          if (magic != 'QKP2') {
+            buffer.clear();
+            break;
+          }
+          final cmd = String.fromCharCodes(buffer.sublist(4, 12)).trimRight();
+          final lenStr = String.fromCharCodes(buffer.sublist(12, 20));
+          final len = int.tryParse(lenStr) ?? -1;
+          if (len < 0) {
+            buffer.clear();
+            break;
+          }
+          if (buffer.length < 20 + len) break;
+          buffer.removeRange(0, 20 + len);
+          if (cmd == 'VERACK' && !verackCompleter.isCompleted) {
+            verackCompleter.complete();
+          }
+        }
+      },
+      onError: (Object e) {
+        if (!verackCompleter.isCompleted) verackCompleter.completeError(e);
+      },
+      onDone: () {
+        if (!verackCompleter.isCompleted) {
+          verackCompleter.completeError(StateError('P2P peer closed before VERACK'));
+        }
+      },
+    );
+
+    try {
+      final nonce = DateTime.now().microsecondsSinceEpoch & 0x7FFFFFFF;
+      final verPayload = jsonEncode({
+        'height': 0,
+        'listen_port': 0,
+        'node_nonce': nonce,
+        'tip_hash': '0' * 64,
+        'version': versionTag,
+      });
+      socket.add(encodeP2PMessage('VERSION', verPayload));
+      await socket.flush();
+
+      await verackCompleter.future.timeout(const Duration(seconds: 6));
+
+      socket.add(encodeP2PMessage('TX', tx.canonicalJson()));
+      await socket.flush();
+      await Future<void>.delayed(const Duration(milliseconds: 350));
+      return tx.txId();
+    } finally {
+      await sub.cancel();
+      await socket.close();
+    }
   }
 }
