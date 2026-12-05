@@ -57,7 +57,7 @@ class HomeDashboardView extends StatelessWidget {
   final VoidCallback onRefresh;
   final VoidCallback onOpenSend;
   final VoidCallback onOpenReceive;
-  final VoidCallback onOpenQris;
+  final VoidCallback onOpenQrPay;
   final VoidCallback onOpenActivity;
   final VoidCallback onOpenNetwork;
   final VoidCallback onOpenAccount;
@@ -86,7 +86,7 @@ class HomeDashboardView extends StatelessWidget {
     required this.onRefresh,
     required this.onOpenSend,
     required this.onOpenReceive,
-    required this.onOpenQris,
+    required this.onOpenQrPay,
     required this.onOpenActivity,
     required this.onOpenNetwork,
     required this.onOpenAccount,
@@ -331,9 +331,9 @@ class HomeDashboardView extends StatelessWidget {
               ),
               _ServiceTile(
                 icon: Icons.qr_code_scanner_rounded,
-                label: 'QRIS',
+                label: 'QR-Pay',
                 color: const Color(0xFF0EA5E9),
-                onTap: onOpenQris,
+                onTap: onOpenQrPay,
               ),
               _ServiceTile(
                 icon: Icons.receipt_long_rounded,
@@ -758,7 +758,7 @@ class ReceivePage extends StatelessWidget {
   }
 }
 
-class QrisTabView extends StatefulWidget {
+class QrPayTabView extends StatefulWidget {
   final TextEditingController qrToCtrl;
   final TextEditingController qrAmtCtrl;
   final TextEditingController qrInputCtrl;
@@ -768,7 +768,7 @@ class QrisTabView extends StatefulWidget {
   final Future<void> Function() onAcceptBroadcast;
   final ValueChanged<String> onCopy;
 
-  const QrisTabView({
+  const QrPayTabView({
     super.key,
     required this.qrToCtrl,
     required this.qrAmtCtrl,
@@ -781,10 +781,10 @@ class QrisTabView extends StatefulWidget {
   });
 
   @override
-  State<QrisTabView> createState() => _QrisTabViewState();
+  State<QrPayTabView> createState() => _QrPayTabViewState();
 }
 
-class _QrisTabViewState extends State<QrisTabView> {
+class _QrPayTabViewState extends State<QrPayTabView> {
   int _mode = 0; // 0 = Scan / Accept TLV, 1 = Create TLV
 
   @override
@@ -806,7 +806,7 @@ class _QrisTabViewState extends State<QrisTabView> {
         SegmentedButton<int>(
           segments: const [
             ButtonSegment(value: 0, icon: Icon(Icons.qr_code_scanner), label: Text('Scan / Accept TLV')),
-            ButtonSegment(value: 1, icon: Icon(Icons.qr_code_2), label: Text('Create QRIS TLV')),
+            ButtonSegment(value: 1, icon: Icon(Icons.qr_code_2), label: Text('Create QR-Pay TLV')),
           ],
           selected: {_mode},
           onSelectionChanged: (s) => setState(() => _mode = s.first),
@@ -814,7 +814,7 @@ class _QrisTabViewState extends State<QrisTabView> {
         const SizedBox(height: 16),
         if (_mode == 0) ...[
           Text(
-            'Accept QRIS Payment (QKH-TLV-3S)',
+            'Accept QR-Pay Payment (QKH-TLV-3S)',
             style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
           ),
           const SizedBox(height: 8),
@@ -890,7 +890,7 @@ class _QrisTabViewState extends State<QrisTabView> {
           ),
         ] else ...[
           Text(
-            'Create QRIS Payment Barcode (Payer)',
+            'Create QR-Pay Payment Barcode (Payer)',
             style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
           ),
           const SizedBox(height: 10),

@@ -74,7 +74,7 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
   Timer? _pollTimer;
   bool _refreshInFlight = false;
 
-  int _tabIndex = 0; // 0: Home, 1: Activity, 2: QRIS, 3: Network, 4: Account
+  int _tabIndex = 0; // 0: Home, 1: Activity, 2: QR-Pay, 3: Network, 4: Account
   int _selectedAccountIndex = 0;
   bool _syncing = true;
   bool _isOnline = false;
@@ -569,10 +569,10 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
       final tx = P2PTxQKH.fromQrPayload(_qrInputCtrl.text);
       tx.counterSignRecipient(QuickPayCrypto.hexToBytes(acc.privkeyHex), acc.pubkeyHex);
       final txid = await _rpc.sendRawTransaction(tx);
-      _showSnack('QRIS accepted & broadcast: $txid');
+      _showSnack('QR-Pay accepted & broadcast: $txid');
       await _refreshBalance();
     } catch (e) {
-      _showSnack('QRIS Accept failed: $e', error: true);
+      _showSnack('QR-Pay Accept failed: $e', error: true);
     }
   }
 
@@ -685,7 +685,7 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
         onRefresh: () => _refreshBalance(),
         onOpenSend: _openSendPage,
         onOpenReceive: _openReceivePage,
-        onOpenQris: () => setState(() => _tabIndex = 2),
+        onOpenQrPay: () => setState(() => _tabIndex = 2),
         onOpenActivity: () => setState(() => _tabIndex = 1),
         onOpenNetwork: () => setState(() => _tabIndex = 3),
         onOpenAccount: () => setState(() => _tabIndex = 4),
@@ -698,7 +698,7 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
         onRefresh: () => _refreshBalance(),
         onInspectTx: _inspectTx,
       ),
-      QrisTabView(
+      QrPayTabView(
         qrToCtrl: _qrToCtrl,
         qrAmtCtrl: _qrAmtCtrl,
         qrInputCtrl: _qrInputCtrl,
@@ -720,7 +720,7 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
       _buildAccountTab(),
     ];
 
-    const titles = ['QuickPay', 'Activity', 'QRIS', 'Network', 'Account'];
+    const titles = ['QuickPay', 'Activity', 'QR-Pay', 'Network', 'Account'];
 
     return Scaffold(
       appBar: AppBar(
@@ -746,7 +746,7 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
         destinations: const [
           NavigationDestination(icon: Icon(Icons.home_outlined), selectedIcon: Icon(Icons.home), label: 'Home'),
           NavigationDestination(icon: Icon(Icons.receipt_long_outlined), selectedIcon: Icon(Icons.receipt_long), label: 'Activity'),
-          NavigationDestination(icon: Icon(Icons.qr_code_scanner), label: 'QRIS'),
+          NavigationDestination(icon: Icon(Icons.qr_code_scanner), label: 'QR-Pay'),
           NavigationDestination(icon: Icon(Icons.hub_outlined), selectedIcon: Icon(Icons.hub), label: 'Network'),
           NavigationDestination(icon: Icon(Icons.manage_accounts_outlined), selectedIcon: Icon(Icons.manage_accounts), label: 'Account'),
         ],
