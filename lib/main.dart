@@ -1,12 +1,14 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
-import 'package:qr_flutter/qr_flutter.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'crypto/quickpay_crypto.dart';
 import 'models/quickpay_tx.dart';
 import 'screens/splash_onboarding.dart';
+import 'screens/wallet_views.dart';
 import 'services/rpc_client.dart';
 import 'services/wallet_store.dart';
 
@@ -69,15 +71,28 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
   final WalletStore _store = WalletStore();
   final QuickPayRpcClient _rpc = QuickPayRpcClient();
 
-  int _tabIndex = 0;
+  Timer? _pollTimer;
+  bool _refreshInFlight = false;
+
+  int _tabIndex = 0; // 0: Home, 1: Activity, 2: QRIS, 3: Network, 4: Account
   int _selectedAccountIndex = 0;
   bool _syncing = true;
+  bool _isOnline = false;
+  bool _hideBalance = false;
+  bool _sendingTx = false;
+
   String _balance = '0.00000000';
   String _immature = '0.00000000';
+  BigInt _pendingDeltaUnits = BigInt.zero;
   int _nonce = 0;
   int _chainHeight = 0;
+  String _networkName = 'testnet';
+  int _peerCount = 0;
+  String _dataSource = 'explorer';
+  Map<String, dynamic> _overviewInfo = {};
+  Map<String, dynamic> _mempoolInfo = {};
   List<Map<String, dynamic>> _txs = [];
-  String _statusMsg = '';
+  String _statusMsg = 'Connecting...';
 
   final _sendToCtrl = TextEditingController();
   final _sendAmtCtrl = TextEditingController();
@@ -98,11 +113,33 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
     _init();
   }
 
+  @override
+  void dispose() {
+    _pollTimer?.cancel();
+    _sendToCtrl.dispose();
+    _sendAmtCtrl.dispose();
+    _sendFeeCtrl.dispose();
+    _qrToCtrl.dispose();
+    _qrAmtCtrl.dispose();
+    _qrInputCtrl.dispose();
+    _rpcUrlCtrl.dispose();
+    _rpcTokenCtrl.dispose();
+    _explorerUrlCtrl.dispose();
+    super.dispose();
+  }
+
   Future<void> _init() async {
     final prefs = await SharedPreferences.getInstance();
-    _rpc.rpcUrl = prefs.getString('rpc_url') ?? 'http://s4.natbox.io:11152/';
-    _rpc.rpcToken = prefs.getString('rpc_token') ?? '';
-    _rpc.explorerUrl = prefs.getString('explorer_url') ?? 'http://s4.natbox.io:11154';
+    final savedRpc = prefs.getString('rpc_url');
+    final savedToken = prefs.getString('rpc_token');
+    final savedExplorer = prefs.getString('explorer_url');
+    if (savedRpc != null && savedRpc.isNotEmpty) _rpc.rpcUrl = savedRpc;
+    if (savedToken != null) _rpc.rpcToken = savedToken;
+    if (savedExplorer != null && savedExplorer.isNotEmpty) _rpc.explorerUrl = savedExplorer;
+
+    _hideBalance = prefs.getBool('hide_balance') ?? false;
+    _selectedAccountIndex = prefs.getInt('selected_account_index') ?? 0;
+
     _rpcUrlCtrl.text = _rpc.rpcUrl;
     _rpcTokenCtrl.text = _rpc.rpcToken;
     _explorerUrlCtrl.text = _rpc.explorerUrl;
@@ -112,6 +149,10 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
       _store.createNewAccount(label: 'Mobile Main');
       await _store.save();
     }
+    if (_selectedAccountIndex >= _store.accounts.length) {
+      _selectedAccountIndex = 0;
+    }
+
     if (mounted) {
       setState(() {
         _statusMsg = 'Syncing with network...';
@@ -119,6 +160,11 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
     }
     await _refreshBalance();
     if (mounted) setState(() => _syncing = false);
+
+    _pollTimer?.cancel();
+    _pollTimer = Timer.periodic(const Duration(seconds: 8), (_) {
+      if (mounted) _refreshBalance(silent: true);
+    });
   }
 
   WalletAccount? get _activeAccount {
@@ -127,27 +173,90 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
     return _store.accounts[_selectedAccountIndex];
   }
 
-  Future<void> _refreshBalance() async {
+  BigInt _computePendingDeltaUnits(List<Map<String, dynamic>> txs) {
+    var delta = BigInt.zero;
+    for (final tx in txs) {
+      final inMempool = tx['in_mempool'] == true;
+      final confs = (tx['confirmations'] as num?)?.toInt() ?? 0;
+      if (!inMempool && confs > 0) continue;
+      final dir = tx['direction']?.toString() ?? '';
+      final amtUnits = P2PTxQKH.parseUnits(tx['amount']?.toString() ?? '0');
+      if (dir == 'send') {
+        final feeUnits = P2PTxQKH.parseUnits(tx['fee']?.toString() ?? '0');
+        delta -= (amtUnits + feeUnits);
+      } else {
+        delta += amtUnits;
+      }
+    }
+    return delta;
+  }
+
+  Future<void> _refreshBalance({bool silent = false}) async {
     final acc = _activeAccount;
-    if (acc == null) return;
+    if (acc == null || _refreshInFlight) return;
+    _refreshInFlight = true;
     try {
-      final info = await _rpc.getBlockchainInfo();
-      final addrData = await _rpc.getAddressInfo(acc.address, page: 1, limit: 25);
+      Map<String, dynamic>? overview;
+      Map<String, dynamic>? addrData;
+      String? lastErr;
+
+      await Future.wait([
+        _rpc.getNetworkOverview().then((v) => overview = v).catchError((e) {
+          lastErr = e.toString();
+          return <String, dynamic>{};
+        }),
+        _rpc.getAddressInfo(acc.address, page: 1, limit: 50).then((v) => addrData = v).catchError((e) {
+          lastErr = e.toString();
+          return <String, dynamic>{};
+        }),
+      ]);
+
       if (!mounted) return;
-      setState(() {
-        _chainHeight = (info['height'] as num?)?.toInt() ?? 0;
-        _balance = addrData['balance']?.toString() ?? '0.00000000';
-        _immature = addrData['immature_balance']?.toString() ?? '0.00000000';
-        _nonce = (addrData['nonce'] as num?)?.toInt() ?? 0;
-        _txs = (addrData['transactions'] as List? ?? [])
+
+      if (overview != null && overview!.isNotEmpty) {
+        final info = Map<String, dynamic>.from(overview!['info'] as Map? ?? {});
+        final mempool = Map<String, dynamic>.from(overview!['mempool'] as Map? ?? {});
+        _overviewInfo = info;
+        _mempoolInfo = mempool;
+        _chainHeight = (info['height'] as num?)?.toInt() ?? _chainHeight;
+        _networkName = info['network']?.toString() ?? _networkName;
+        _peerCount = (info['peer_count'] as num?)?.toInt() ?? _peerCount;
+        _dataSource = overview!['source']?.toString() ?? _dataSource;
+      }
+
+      if (addrData != null && addrData!.isNotEmpty) {
+        final txList = (addrData!['transactions'] as List? ?? [])
             .map((e) => Map<String, dynamic>.from(e as Map))
             .toList();
-        _statusMsg = 'Synced height #$_chainHeight';
+        _balance = P2PTxQKH.formatFixed8(addrData!['balance']?.toString() ?? '0');
+        _immature = P2PTxQKH.formatFixed8(addrData!['immature_balance']?.toString() ?? '0');
+        _nonce = (addrData!['nonce'] as num?)?.toInt() ?? 0;
+        _txs = txList;
+        _pendingDeltaUnits = _computePendingDeltaUnits(txList);
+      }
+
+      final ok = (overview != null && overview!.isNotEmpty) || (addrData != null && addrData!.isNotEmpty);
+      setState(() {
+        _isOnline = ok;
+        _statusMsg = ok ? 'Synced #$_chainHeight' : 'Offline (${lastErr ?? "No response"})';
       });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() => _statusMsg = 'Offline / RPC error: $e');
+    } finally {
+      _refreshInFlight = false;
     }
+  }
+
+  Future<void> _toggleHideBalance() async {
+    final next = !_hideBalance;
+    setState(() => _hideBalance = next);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('hide_balance', next);
+  }
+
+  Future<void> _selectAccount(int index) async {
+    setState(() => _selectedAccountIndex = index);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setInt('selected_account_index', index);
+    await _refreshBalance();
   }
 
   Future<bool> _ensureUnlocked() async {
@@ -191,6 +300,11 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
         backgroundColor: error ? const Color(0xFFDC2626) : null,
       ),
     );
+  }
+
+  void _copyText(String text, [String label = 'Copied to clipboard']) {
+    Clipboard.setData(ClipboardData(text: text));
+    _showSnack(label);
   }
 
   Future<void> _openEncryptOrLockDialog() async {
@@ -355,10 +469,7 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
               ),
               IconButton(
                 icon: const Icon(Icons.copy, size: 18),
-                onPressed: () {
-                  Clipboard.setData(ClipboardData(text: value));
-                  _showSnack('Copied $label');
-                },
+                onPressed: () => _copyText(value, 'Copied $label'),
               ),
             ],
           ),
@@ -367,10 +478,11 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
     );
   }
 
-  Future<void> _sendStandardTx() async {
-    if (!await _ensureUnlocked()) return;
+  Future<bool> _sendStandardTx() async {
+    if (!await _ensureUnlocked()) return false;
     final acc = _activeAccount;
-    if (acc == null) return;
+    if (acc == null) return false;
+    setState(() => _sendingTx = true);
     try {
       final toAddr = _sendToCtrl.text.trim();
       if (!QuickPayCrypto.isValidQkhAddress(toAddr)) {
@@ -394,8 +506,12 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
       final txid = await _rpc.sendRawTransaction(tx);
       _showSnack('Broadcasted: $txid');
       await _refreshBalance();
+      return true;
     } catch (e) {
       _showSnack('Send failed: $e', error: true);
+      return false;
+    } finally {
+      if (mounted) setState(() => _sendingTx = false);
     }
   }
 
@@ -429,13 +545,19 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
     }
   }
 
-  Future<void> _scanQrWithCamera() async {
+  Future<void> _scanQrWithCamera({bool addressMode = false}) async {
     final scanned = await Navigator.push<String>(
       context,
-      MaterialPageRoute(builder: (_) => const _QrScannerPage()),
+      MaterialPageRoute(builder: (_) => _QrScannerPage(addressMode: addressMode)),
     );
     if (scanned != null && scanned.isNotEmpty) {
-      setState(() => _qrInputCtrl.text = scanned);
+      setState(() {
+        if (addressMode) {
+          _sendToCtrl.text = scanned;
+        } else {
+          _qrInputCtrl.text = scanned;
+        }
+      });
     }
   }
 
@@ -447,24 +569,162 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
       final tx = P2PTxQKH.fromQrPayload(_qrInputCtrl.text);
       tx.counterSignRecipient(QuickPayCrypto.hexToBytes(acc.privkeyHex), acc.pubkeyHex);
       final txid = await _rpc.sendRawTransaction(tx);
-      _showSnack('Quick Pay accepted & broadcast: $txid');
+      _showSnack('QRIS accepted & broadcast: $txid');
       await _refreshBalance();
     } catch (e) {
-      _showSnack('QR Accept failed: $e', error: true);
+      _showSnack('QRIS Accept failed: $e', error: true);
     }
+  }
+
+  void _openSendPage() {
+    Navigator.push(
+      context,
+      MaterialPageRoute<void>(
+        builder: (_) => StatefulBuilder(
+          builder: (ctx, setPageState) => SendPage(
+            activeAccount: _activeAccount,
+            balance: _balance,
+            toCtrl: _sendToCtrl,
+            amtCtrl: _sendAmtCtrl,
+            feeCtrl: _sendFeeCtrl,
+            busy: _sendingTx,
+            onEstimateFee: () async {
+              final fee = await _rpc.estimateFee(blocks: 1, weight: 360);
+              _sendFeeCtrl.text = fee;
+              setPageState(() {});
+            },
+            onScanRecipient: () => _scanQrWithCamera(addressMode: true),
+            onSend: () async {
+              setPageState(() {});
+              final ok = await _sendStandardTx();
+              if (ok && ctx.mounted) Navigator.pop(ctx);
+            },
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _openReceivePage() {
+    Navigator.push(
+      context,
+      MaterialPageRoute<void>(
+        builder: (_) => StatefulBuilder(
+          builder: (ctx, setPageState) => ReceivePage(
+            accounts: _store.accounts,
+            selectedAccountIndex: _selectedAccountIndex,
+            onSelectAccount: (i) async {
+              await _selectAccount(i);
+              setPageState(() {});
+            },
+            onCopy: (addr) => _copyText(addr, 'Address copied'),
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _inspectTx(Map<String, dynamic> tx) {
+    final txId = tx['tx_id']?.toString() ?? '-';
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => Padding(
+        padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Transaction Details', style: Theme.of(ctx).textTheme.titleLarge),
+            const SizedBox(height: 12),
+            Text('Direction: ${tx['direction']}'),
+            Text('Amount: ${tx['amount']} QP'),
+            Text('Fee: ${tx['fee'] ?? '0.00000000'} QP'),
+            Text('Status: ${tx['in_mempool'] == true ? 'Pending (Mempool)' : 'Confirmed (${tx['confirmations'] ?? 0} confs)'}'),
+            Text('Block Height: #${tx['block_height'] ?? '-'}'),
+            Text('From: ${tx['from'] ?? '-'}', style: const TextStyle(fontFamily: 'monospace', fontSize: 12)),
+            Text('To: ${tx['to'] ?? '-'}', style: const TextStyle(fontFamily: 'monospace', fontSize: 12)),
+            const SizedBox(height: 8),
+            SelectableText('TX ID: $txId', style: const TextStyle(fontFamily: 'monospace', fontSize: 11)),
+            const SizedBox(height: 14),
+            FilledButton.icon(
+              icon: const Icon(Icons.copy),
+              label: const Text('Copy TX ID'),
+              onPressed: () {
+                _copyText(txId, 'TX ID copied');
+                Navigator.pop(ctx);
+              },
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final pages = [
-      _buildOverviewTab(),
-      _buildSendTab(),
-      _buildQrTab(),
-      _buildSettingsTab(),
+      HomeDashboardView(
+        activeAccount: _activeAccount,
+        accounts: _store.accounts,
+        selectedAccountIndex: _selectedAccountIndex,
+        balance: _balance,
+        immatureBalance: _immature,
+        pendingDeltaUnits: _pendingDeltaUnits,
+        nonce: _nonce,
+        chainHeight: _chainHeight,
+        networkName: _networkName,
+        peerCount: _peerCount,
+        hideBalance: _hideBalance,
+        syncing: _syncing,
+        isOnline: _isOnline,
+        statusMsg: _statusMsg,
+        txs: _txs,
+        onToggleHideBalance: _toggleHideBalance,
+        onSelectAccount: _selectAccount,
+        onRefresh: () => _refreshBalance(),
+        onOpenSend: _openSendPage,
+        onOpenReceive: _openReceivePage,
+        onOpenQris: () => setState(() => _tabIndex = 2),
+        onOpenActivity: () => setState(() => _tabIndex = 1),
+        onOpenNetwork: () => setState(() => _tabIndex = 3),
+        onOpenAccount: () => setState(() => _tabIndex = 4),
+        onCopy: (addr) => _copyText(addr, 'Address copied'),
+        onInspectTx: _inspectTx,
+      ),
+      ActivityTabView(
+        txs: _txs,
+        hideBalance: _hideBalance,
+        onRefresh: () => _refreshBalance(),
+        onInspectTx: _inspectTx,
+      ),
+      QrisTabView(
+        qrToCtrl: _qrToCtrl,
+        qrAmtCtrl: _qrAmtCtrl,
+        qrInputCtrl: _qrInputCtrl,
+        generatedQrPayload: _generatedQrPayload,
+        onGenerateQr: _generateQrPayment,
+        onScanCamera: () => _scanQrWithCamera(addressMode: false),
+        onAcceptBroadcast: _acceptAndBroadcastQr,
+        onCopy: (v) => _copyText(v, 'QPQR1 payload copied'),
+      ),
+      NetworkTabView(
+        overviewInfo: _overviewInfo,
+        mempoolInfo: _mempoolInfo,
+        dataSource: _dataSource,
+        rpcUrl: _rpc.rpcUrl,
+        explorerUrl: _rpc.explorerUrl,
+        isOnline: _isOnline,
+        onRefresh: () => _refreshBalance(),
+      ),
+      _buildAccountTab(),
     ];
+
+    const titles = ['QuickPay', 'Activity', 'QRIS', 'Network', 'Account'];
+
     return Scaffold(
       appBar: AppBar(
-        title: const Text('QuickPay Core Mobile'),
+        title: Text(titles[_tabIndex]),
         bottom: _syncing
             ? const PreferredSize(
                 preferredSize: Size.fromHeight(2),
@@ -475,7 +735,7 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
           IconButton(
             tooltip: 'Refresh',
             icon: const Icon(Icons.refresh),
-            onPressed: _refreshBalance,
+            onPressed: () => _refreshBalance(),
           ),
         ],
       ),
@@ -484,17 +744,17 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
         selectedIndex: _tabIndex,
         onDestinationSelected: (i) => setState(() => _tabIndex = i),
         destinations: const [
-          NavigationDestination(icon: Icon(Icons.account_balance_wallet), label: 'Overview'),
-          NavigationDestination(icon: Icon(Icons.send), label: 'Send'),
-          NavigationDestination(icon: Icon(Icons.qr_code_2), label: 'Quick Pay'),
-          NavigationDestination(icon: Icon(Icons.settings), label: 'Settings'),
+          NavigationDestination(icon: Icon(Icons.home_outlined), selectedIcon: Icon(Icons.home), label: 'Home'),
+          NavigationDestination(icon: Icon(Icons.receipt_long_outlined), selectedIcon: Icon(Icons.receipt_long), label: 'Activity'),
+          NavigationDestination(icon: Icon(Icons.qr_code_scanner), label: 'QRIS'),
+          NavigationDestination(icon: Icon(Icons.hub_outlined), selectedIcon: Icon(Icons.hub), label: 'Network'),
+          NavigationDestination(icon: Icon(Icons.manage_accounts_outlined), selectedIcon: Icon(Icons.manage_accounts), label: 'Account'),
         ],
       ),
     );
   }
 
-  Widget _buildOverviewTab() {
-    final acc = _activeAccount;
+  Widget _buildAccountTab() {
     final secText = !_store.encrypted
         ? 'Unencrypted (Insecure)'
         : (_store.locked ? 'Encrypted & Locked' : 'Encrypted (Unlocked)');
@@ -502,201 +762,83 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
         ? const Color(0xFFDC2626)
         : (_store.locked ? const Color(0xFF16A34A) : const Color(0xFF0284C7));
 
-    return RefreshIndicator(
-      onRefresh: _refreshBalance,
-      child: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          if (acc != null) ...[
-            DropdownButtonFormField<int>(
-              value: _selectedAccountIndex,
-              decoration: const InputDecoration(
-                labelText: 'Active QKH Address',
-                border: OutlineInputBorder(),
-              ),
-              items: List.generate(
-                _store.accounts.length,
-                (i) => DropdownMenuItem(
-                  value: i,
-                  child: Text(
-                    _store.accounts[i].label.isEmpty
-                        ? _store.accounts[i].address
-                        : '${_store.accounts[i].label} (${_store.accounts[i].address})',
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-              ),
-              onChanged: (v) async {
-                if (v == null) return;
-                setState(() => _selectedAccountIndex = v);
-                await _refreshBalance();
-              },
-            ),
-            const SizedBox(height: 12),
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.all(14),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
                   children: [
-                    Text('$_balance QP', style: Theme.of(context).textTheme.headlineMedium),
-                    const SizedBox(height: 4),
-                    Text('Immature: $_immature QP  |  Nonce: $_nonce'),
-                    const SizedBox(height: 4),
-                    Text('Security: $secText', style: TextStyle(color: secColor, fontWeight: FontWeight.w600)),
-                    const SizedBox(height: 4),
-                    Text(_statusMsg, style: Theme.of(context).textTheme.bodySmall),
-                    const SizedBox(height: 12),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        OutlinedButton.icon(
-                          icon: const Icon(Icons.copy, size: 16),
-                          label: const Text('Copy Addr'),
-                          onPressed: () {
-                            Clipboard.setData(ClipboardData(text: acc.address));
-                            _showSnack('Address copied');
-                          },
-                        ),
-                        OutlinedButton.icon(
-                          icon: const Icon(Icons.vpn_key, size: 16),
-                          label: const Text('Dump Key'),
-                          onPressed: _exportKeys,
-                        ),
-                        FilledButton.tonalIcon(
-                          icon: Icon(_store.locked ? Icons.lock_open : Icons.lock, size: 16),
-                          label: Text(!_store.encrypted
-                              ? 'Encrypt & Lock'
-                              : (_store.locked ? 'Unlock' : 'Lock')),
-                          onPressed: _openEncryptOrLockDialog,
-                        ),
-                        OutlinedButton.icon(
-                          icon: const Icon(Icons.add, size: 16),
-                          label: const Text('New Addr'),
-                          onPressed: () async {
-                            if (!await _ensureUnlocked()) return;
-                            _store.createNewAccount(label: 'Addr ${_store.accounts.length + 1}');
-                            await _store.save();
-                            setState(() => _selectedAccountIndex = _store.accounts.length - 1);
-                            await _refreshBalance();
-                          },
-                        ),
-                      ],
+                    Icon(_store.locked ? Icons.lock : Icons.shield_outlined, color: secColor),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'Security: $secText',
+                        style: TextStyle(color: secColor, fontWeight: FontWeight.bold),
+                      ),
                     ),
                   ],
                 ),
-              ),
-            ),
-            const SizedBox(height: 12),
-            Text('Recent Transactions', style: Theme.of(context).textTheme.titleMedium),
-            const SizedBox(height: 6),
-            if (_txs.isEmpty)
-              const Card(child: Padding(padding: EdgeInsets.all(14), child: Text('No transactions yet.')))
-            else
-              ..._txs.map((t) => Card(
-                    child: ListTile(
-                      leading: Icon(
-                        t['direction'] == 'send' ? Icons.north_east : Icons.south_west,
-                        color: t['direction'] == 'send' ? Colors.orange : Colors.green,
-                      ),
-                      title: Text('${t['amount']} QP (${t['direction']})'),
-                      subtitle: Text('Block #${t['block_height']} • ${t['tx_id']}', maxLines: 1, overflow: TextOverflow.ellipsis),
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    FilledButton.tonalIcon(
+                      icon: Icon(_store.locked ? Icons.lock_open : Icons.lock, size: 16),
+                      label: Text(!_store.encrypted
+                          ? 'Encrypt & Lock'
+                          : (_store.locked ? 'Unlock' : 'Lock')),
+                      onPressed: _openEncryptOrLockDialog,
                     ),
-                  )),
-          ],
-        ],
-      ),
-    );
-  }
-
-  Widget _buildSendTab() {
-    return ListView(
-      padding: const EdgeInsets.all(16),
-      children: [
-        TextField(
-          controller: _sendToCtrl,
-          decoration: const InputDecoration(labelText: 'Recipient (Qh...)', border: OutlineInputBorder()),
-        ),
-        const SizedBox(height: 12),
-        TextField(
-          controller: _sendAmtCtrl,
-          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          decoration: const InputDecoration(labelText: 'Amount (QP)', border: OutlineInputBorder()),
-        ),
-        const SizedBox(height: 12),
-        TextField(
-          controller: _sendFeeCtrl,
-          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          decoration: const InputDecoration(labelText: 'Fee (QP)', border: OutlineInputBorder()),
-        ),
-        const SizedBox(height: 16),
-        FilledButton.icon(
-          icon: const Icon(Icons.send),
-          label: const Text('Sign & Broadcast'),
-          onPressed: _sendStandardTx,
-        ),
-      ],
-    );
-  }
-
-  Widget _buildQrTab() {
-    return ListView(
-      padding: const EdgeInsets.all(16),
-      children: [
-        Text('Create Quick Pay Barcode (Payer)', style: Theme.of(context).textTheme.titleMedium),
-        const SizedBox(height: 8),
-        TextField(
-          controller: _qrToCtrl,
-          decoration: const InputDecoration(labelText: 'Recipient (Qh...)', border: OutlineInputBorder()),
-        ),
-        const SizedBox(height: 8),
-        TextField(
-          controller: _qrAmtCtrl,
-          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          decoration: const InputDecoration(labelText: 'Amount (QP)', border: OutlineInputBorder()),
-        ),
-        const SizedBox(height: 10),
-        FilledButton(onPressed: _generateQrPayment, child: const Text('Generate QPQR1 Barcode')),
-        if (_generatedQrPayload.isNotEmpty) ...[
-          const SizedBox(height: 12),
-          Center(
-            child: Container(
-              color: Colors.white,
-              padding: const EdgeInsets.all(12),
-              child: QrImageView(data: _generatedQrPayload, size: 220),
+                    OutlinedButton.icon(
+                      icon: const Icon(Icons.vpn_key, size: 16),
+                      label: const Text('Export Keys'),
+                      onPressed: _exportKeys,
+                    ),
+                    OutlinedButton.icon(
+                      icon: const Icon(Icons.add, size: 16),
+                      label: const Text('New Address'),
+                      onPressed: () async {
+                        if (!await _ensureUnlocked()) return;
+                        _store.createNewAccount(label: 'Addr ${_store.accounts.length + 1}');
+                        await _store.save();
+                        await _selectAccount(_store.accounts.length - 1);
+                      },
+                    ),
+                  ],
+                ),
+              ],
             ),
           ),
-          const SizedBox(height: 6),
-          SelectableText(_generatedQrPayload, style: const TextStyle(fontFamily: 'monospace', fontSize: 10)),
-        ],
-        const Divider(height: 32),
-        Text('Accept Quick Pay Barcode (Recipient)', style: Theme.of(context).textTheme.titleMedium),
-        const SizedBox(height: 8),
-        OutlinedButton.icon(
-          icon: const Icon(Icons.camera_alt),
-          label: const Text('Scan with iPhone Camera'),
-          onPressed: _scanQrWithCamera,
         ),
-        const SizedBox(height: 8),
-        TextField(
-          controller: _qrInputCtrl,
-          maxLines: 3,
-          decoration: const InputDecoration(labelText: 'QPQR1:... Payload', border: OutlineInputBorder()),
-        ),
-        const SizedBox(height: 10),
-        FilledButton.tonal(
-          onPressed: _acceptAndBroadcastQr,
-          child: const Text('Counter-Sign & Broadcast'),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildSettingsTab() {
-    return ListView(
-      padding: const EdgeInsets.all(16),
-      children: [
+        const SizedBox(height: 12),
+        Text('Wallet Addresses', style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold)),
+        const SizedBox(height: 6),
+        ...List.generate(_store.accounts.length, (i) {
+          final a = _store.accounts[i];
+          final active = i == _selectedAccountIndex;
+          return Card(
+            child: ListTile(
+              leading: Icon(
+                active ? Icons.radio_button_checked : Icons.radio_button_unchecked,
+                color: active ? Theme.of(context).colorScheme.primary : null,
+              ),
+              title: Text(a.label.isEmpty ? 'Address ${i + 1}' : a.label),
+              subtitle: Text(a.address, style: const TextStyle(fontFamily: 'monospace', fontSize: 11)),
+              trailing: IconButton(
+                icon: const Icon(Icons.copy, size: 18),
+                onPressed: () => _copyText(a.address, 'Address copied'),
+              ),
+              onTap: () => _selectAccount(i),
+            ),
+          );
+        }),
+        const SizedBox(height: 14),
         SwitchListTile(
           title: const Text('Dark Mode'),
           value: widget.darkMode,
@@ -759,21 +901,25 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
 }
 
 class _QrScannerPage extends StatelessWidget {
-  const _QrScannerPage();
+  final bool addressMode;
+  const _QrScannerPage({this.addressMode = false});
 
   @override
   Widget build(BuildContext context) {
     var popped = false;
     return Scaffold(
-      appBar: AppBar(title: const Text('Scan QPQR1 Barcode')),
+      appBar: AppBar(title: Text(addressMode ? 'Scan QKH Address' : 'Scan QPQR1 Barcode')),
       body: MobileScanner(
         onDetect: (capture) {
           if (popped) return;
           for (final b in capture.barcodes) {
             final val = b.rawValue ?? '';
-            if (val.startsWith('QPQR1:')) {
+            final match = addressMode
+                ? QuickPayCrypto.isValidQkhAddress(val.trim())
+                : val.startsWith('QPQR1:');
+            if (match) {
               popped = true;
-              Navigator.pop(context, val);
+              Navigator.pop(context, val.trim());
               return;
             }
           }

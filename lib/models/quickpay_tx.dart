@@ -28,6 +28,29 @@ class P2PTxQKH {
 
   bool get isQrMutual => script == qrMutualScript;
 
+  static BigInt parseUnits(String input) {
+    final s = input.trim();
+    if (s.isEmpty) return BigInt.zero;
+    final neg = s.startsWith('-');
+    final clean = neg ? s.substring(1) : s;
+    final parts = clean.split('.');
+    if (parts.length > 2) throw const FormatException('Invalid decimal');
+    final whole = BigInt.parse(parts[0].isEmpty ? '0' : parts[0]);
+    final fracRaw = parts.length == 2 ? parts[1] : '';
+    final fracPadded = fracRaw.padRight(8, '0').substring(0, 8);
+    final units = whole * BigInt.from(100000000) + BigInt.parse(fracPadded);
+    return neg ? -units : units;
+  }
+
+  static String formatUnits(BigInt units) {
+    final neg = units.isNegative;
+    final abs = units.abs();
+    final scale = BigInt.from(100000000);
+    final whole = abs ~/ scale;
+    final frac = (abs % scale).toString().padLeft(8, '0');
+    return '${neg ? '-' : ''}$whole.$frac';
+  }
+
   static String formatFixed8(String input) {
     final s = input.trim();
     if (s.isEmpty) throw const FormatException('Empty decimal');

@@ -52,25 +52,47 @@ class QuickPayRpcClient {
     return Map<String, dynamic>.from(jsonDecode(resp.body) as Map);
   }
 
-  Future<Map<String, dynamic>> getBlockchainInfo() async {
-    try {
-      final res = await callRpc('getblockchaininfo');
-      return Map<String, dynamic>.from(res as Map);
-    } catch (_) {
-      final uri = Uri.parse('${explorerUrl.replaceAll(RegExp(r'/+$'), '')}/api/overview');
-      final resp = await http.get(uri).timeout(const Duration(seconds: 12));
-      final data = jsonDecode(resp.body) as Map<String, dynamic>;
-      return Map<String, dynamic>.from(data['info'] as Map);
+  Future<Map<String, dynamic>> getNetworkOverview() async {
+    if (rpcToken.trim().isNotEmpty) {
+      try {
+        final info = Map<String, dynamic>.from(await callRpc('getblockchaininfo') as Map);
+        Map<String, dynamic> mempool = {};
+        try {
+          mempool = Map<String, dynamic>.from(await callRpc('getmempoolinfo') as Map);
+        } catch (_) {}
+        return {'info': info, 'mempool': mempool, 'source': 'rpc'};
+      } catch (_) {}
     }
+    final uri = Uri.parse('${explorerUrl.replaceAll(RegExp(r'/+$'), '')}/api/overview');
+    final resp = await http.get(uri).timeout(const Duration(seconds: 10));
+    if (resp.statusCode != 200) {
+      throw Exception('Explorer HTTP ${resp.statusCode}');
+    }
+    final data = jsonDecode(resp.body) as Map<String, dynamic>;
+    data['source'] = 'explorer';
+    return data;
+  }
+
+  Future<Map<String, dynamic>> getBlockchainInfo() async {
+    final overview = await getNetworkOverview();
+    return Map<String, dynamic>.from(overview['info'] as Map? ?? {});
   }
 
   Future<String> estimateFee({int blocks = 1, int weight = 360}) async {
-    try {
-      final res = await callRpc('estimatefee', {'blocks': blocks, 'weight': weight});
-      return (res as Map)['estimated_fee']?.toString() ?? '0.00076000';
-    } catch (_) {
-      return '0.00076000';
+    if (rpcToken.trim().isNotEmpty) {
+      try {
+        final res = await callRpc('estimatefee', {'blocks': blocks, 'weight': weight});
+        return (res as Map)['estimated_fee']?.toString() ?? '0.00076000';
+      } catch (_) {}
     }
+    try {
+      final overview = await getNetworkOverview();
+      final fees = overview['fees'];
+      if (fees is Map && fees[blocks.toString()] != null && fees[blocks.toString()] != '-') {
+        return fees[blocks.toString()].toString();
+      }
+    } catch (_) {}
+    return '0.00076000';
   }
 
   Future<String> sendRawTransaction(P2PTxQKH tx) async {
