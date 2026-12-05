@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -40,6 +41,13 @@ class _QuickPayAppState extends State<QuickPayApp> {
     return MaterialApp(
       title: 'QuickPay Wallet',
       debugShowCheckedModeBanner: false,
+      scrollBehavior: const MaterialScrollBehavior().copyWith(
+        dragDevices: {
+          PointerDeviceKind.touch,
+          PointerDeviceKind.mouse,
+          PointerDeviceKind.trackpad,
+        },
+      ),
       themeMode: _darkMode ? ThemeMode.dark : ThemeMode.light,
       theme: ThemeData(colorScheme: lightScheme, useMaterial3: true),
       darkTheme: ThemeData(colorScheme: darkScheme, useMaterial3: true),
@@ -163,7 +171,7 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
     if (mounted) setState(() => _syncing = false);
 
     _pollTimer?.cancel();
-    _pollTimer = Timer.periodic(const Duration(seconds: 8), (_) {
+    _pollTimer = Timer.periodic(const Duration(seconds: 15), (_) {
       if (mounted) _refreshBalance(silent: true);
     });
   }

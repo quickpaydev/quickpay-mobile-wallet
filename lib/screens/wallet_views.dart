@@ -60,7 +60,7 @@ class HomeDashboardView extends StatelessWidget {
   final List<Map<String, dynamic>> txs;
   final VoidCallback onToggleHideBalance;
   final ValueChanged<int> onSelectAccount;
-  final VoidCallback onRefresh;
+  final Future<void> Function() onRefresh;
   final VoidCallback onOpenSend;
   final VoidCallback onOpenReceive;
   final VoidCallback onOpenQrPay;
@@ -115,8 +115,9 @@ class HomeDashboardView extends StatelessWidget {
     final hasImmature = P2PTxQKH.parseUnits(immatureBalance) > BigInt.zero;
 
     return RefreshIndicator(
-      onRefresh: () async => onRefresh(),
+      onRefresh: onRefresh,
       child: ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
         children: [
           // 1. User Greeting & Network Status Pill
@@ -1061,6 +1062,7 @@ class _ActivityTabViewState extends State<ActivityTabView> {
     return RefreshIndicator(
       onRefresh: widget.onRefresh,
       child: ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.all(16),
         children: [
           Wrap(
@@ -1136,6 +1138,7 @@ class NetworkTabView extends StatelessWidget {
     return RefreshIndicator(
       onRefresh: onRefresh,
       child: ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.all(16),
         children: [
           Card(
