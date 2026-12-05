@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'crypto/quickpay_crypto.dart';
 import 'models/quickpay_tx.dart';
+import 'screens/splash_onboarding.dart';
 import 'services/rpc_client.dart';
 import 'services/wallet_store.dart';
 
@@ -40,9 +41,11 @@ class _QuickPayAppState extends State<QuickPayApp> {
       themeMode: _darkMode ? ThemeMode.dark : ThemeMode.light,
       theme: ThemeData(colorScheme: lightScheme, useMaterial3: true),
       darkTheme: ThemeData(colorScheme: darkScheme, useMaterial3: true),
-      home: WalletHomeScreen(
-        darkMode: _darkMode,
-        onToggleDark: (v) => setState(() => _darkMode = v),
+      home: SplashGateScreen(
+        homeBuilder: () => WalletHomeScreen(
+          darkMode: _darkMode,
+          onToggleDark: (v) => setState(() => _darkMode = v),
+        ),
       ),
     );
   }
