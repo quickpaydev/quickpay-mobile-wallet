@@ -146,7 +146,7 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
 
     await _store.load();
     if (_store.accounts.isEmpty) {
-      _store.createNewAccount(label: 'Mobile Main');
+      _store.createNewAccount(label: 'QP-User');
       await _store.save();
     }
     if (_selectedAccountIndex >= _store.accounts.length) {
@@ -624,6 +624,121 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
     );
   }
 
+  Future<void> _renameAccountDialog(int index) async {
+    if (index < 0 || index >= _store.accounts.length) return;
+    if (!await _ensureUnlocked()) return;
+    final acc = _store.accounts[index];
+    final ctrl = TextEditingController(text: acc.label.isEmpty ? 'QP-User' : acc.label);
+    if (!mounted) return;
+    final nextLabel = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Rename Wallet'),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          decoration: const InputDecoration(
+            labelText: 'Wallet Name',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    if (nextLabel == null || nextLabel.isEmpty) return;
+    _store.renameAccount(index, nextLabel);
+    await _store.save();
+    if (mounted) setState(() {});
+    _showSnack('Wallet renamed to "$nextLabel"');
+  }
+
+  Future<void> _importPrivateKeyDialog() async {
+    if (!await _ensureUnlocked()) return;
+    final labelCtrl = TextEditingController(text: 'Imported ${_store.accounts.length + 1}');
+    final privCtrl = TextEditingController();
+    var obscure = true;
+    if (!mounted) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlgState) => AlertDialog(
+          title: const Text('Import Private Key'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: labelCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Wallet Name (optional)',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: privCtrl,
+                  obscureText: obscure,
+                  decoration: InputDecoration(
+                    labelText: 'Private Key (64-char Hex)',
+                    border: const OutlineInputBorder(),
+                    suffixIcon: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        IconButton(
+                          tooltip: obscure ? 'Show' : 'Hide',
+                          icon: Icon(obscure ? Icons.visibility : Icons.visibility_off, size: 18),
+                          onPressed: () => setDlgState(() => obscure = !obscure),
+                        ),
+                        IconButton(
+                          tooltip: 'Paste',
+                          icon: const Icon(Icons.paste, size: 18),
+                          onPressed: () async {
+                            final d = await Clipboard.getData('text/plain');
+                            if (d?.text != null) {
+                              privCtrl.text = d!.text!.trim();
+                            }
+                          },
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Import'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (confirmed != true) return;
+    try {
+      final acc = _store.importPrivateKey(
+        privCtrl.text.trim(),
+        label: labelCtrl.text.trim().isEmpty ? 'Imported' : labelCtrl.text.trim(),
+      );
+      await _store.save();
+      final idx = _store.accounts.indexWhere((a) => a.address == acc.address);
+      if (idx >= 0) {
+        await _selectAccount(idx);
+      }
+      _showSnack('Imported address: ${acc.address}');
+    } catch (e) {
+      _showSnack('Import failed: $e', error: true);
+    }
+  }
+
   void _inspectTx(Map<String, dynamic> tx) {
     final txId = tx['tx_id']?.toString() ?? '-';
     showModalBottomSheet<void>(
@@ -689,6 +804,8 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
         onOpenActivity: () => setState(() => _tabIndex = 1),
         onOpenNetwork: () => setState(() => _tabIndex = 3),
         onOpenAccount: () => setState(() => _tabIndex = 4),
+        onOpenImportKey: _importPrivateKeyDialog,
+        onRenameActiveAccount: () => _renameAccountDialog(_selectedAccountIndex),
         onCopy: (addr) => _copyText(addr, 'Address copied'),
         onInspectTx: _inspectTx,
       ),
@@ -810,6 +927,11 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
                         await _selectAccount(_store.accounts.length - 1);
                       },
                     ),
+                    OutlinedButton.icon(
+                      icon: const Icon(Icons.key, size: 16),
+                      label: const Text('Import Key'),
+                      onPressed: _importPrivateKeyDialog,
+                    ),
                   ],
                 ),
               ],
@@ -828,11 +950,22 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
                 active ? Icons.radio_button_checked : Icons.radio_button_unchecked,
                 color: active ? Theme.of(context).colorScheme.primary : null,
               ),
-              title: Text(a.label.isEmpty ? 'Address ${i + 1}' : a.label),
+              title: Text(a.label.isEmpty ? 'QP-User' : a.label),
               subtitle: Text(a.address, style: const TextStyle(fontFamily: 'monospace', fontSize: 11)),
-              trailing: IconButton(
-                icon: const Icon(Icons.copy, size: 18),
-                onPressed: () => _copyText(a.address, 'Address copied'),
+              trailing: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  IconButton(
+                    tooltip: 'Rename',
+                    icon: const Icon(Icons.edit_outlined, size: 18),
+                    onPressed: () => _renameAccountDialog(i),
+                  ),
+                  IconButton(
+                    tooltip: 'Copy address',
+                    icon: const Icon(Icons.copy, size: 18),
+                    onPressed: () => _copyText(a.address, 'Address copied'),
+                  ),
+                ],
               ),
               onTap: () => _selectAccount(i),
             ),

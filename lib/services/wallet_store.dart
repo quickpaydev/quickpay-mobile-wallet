@@ -5,7 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../crypto/quickpay_crypto.dart';
 
 class WalletAccount {
-  final String label;
+  String label;
   final String address;
   final String pubkeyHex;
   String privkeyHex;
@@ -157,6 +157,11 @@ class WalletStore {
     );
     accounts.add(acc);
     return acc;
+  }
+
+  void renameAccount(int index, String newLabel) {
+    if (index < 0 || index >= accounts.length) return;
+    accounts[index].label = newLabel.trim();
   }
 
   WalletAccount importPrivateKey(String privHex, {String label = ''}) {

@@ -11,6 +11,12 @@ String _greetingForHour(int hour) {
   return 'Good Evening';
 }
 
+String _formatNetworkName(String net) {
+  final s = net.trim();
+  if (s.isEmpty) return 'Testnet';
+  return '${s[0].toUpperCase()}${s.substring(1).toLowerCase()}';
+}
+
 String _shortAddr(String addr) {
   if (addr.length <= 18) return addr;
   return '${addr.substring(0, 10)}...${addr.substring(addr.length - 8)}';
@@ -61,6 +67,8 @@ class HomeDashboardView extends StatelessWidget {
   final VoidCallback onOpenActivity;
   final VoidCallback onOpenNetwork;
   final VoidCallback onOpenAccount;
+  final VoidCallback onOpenImportKey;
+  final VoidCallback onRenameActiveAccount;
   final ValueChanged<String> onCopy;
   final ValueChanged<Map<String, dynamic>> onInspectTx;
 
@@ -90,6 +98,8 @@ class HomeDashboardView extends StatelessWidget {
     required this.onOpenActivity,
     required this.onOpenNetwork,
     required this.onOpenAccount,
+    required this.onOpenImportKey,
+    required this.onRenameActiveAccount,
     required this.onCopy,
     required this.onInspectTx,
   });
@@ -122,11 +132,28 @@ class HomeDashboardView extends StatelessWidget {
                             color: cs.onSurfaceVariant,
                           ),
                     ),
-                    Text(
-                      acc?.label.isNotEmpty == true ? acc!.label : 'QuickPay Wallet',
-                      style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                            fontWeight: FontWeight.bold,
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Flexible(
+                          child: Text(
+                            acc?.label.isNotEmpty == true ? acc!.label : 'QP-User',
+                            style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                                  fontWeight: FontWeight.bold,
+                                ),
+                            overflow: TextOverflow.ellipsis,
                           ),
+                        ),
+                        const SizedBox(width: 4),
+                        IconButton(
+                          visualDensity: VisualDensity.compact,
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                          tooltip: 'Rename wallet',
+                          icon: Icon(Icons.edit_outlined, size: 17, color: cs.onSurfaceVariant),
+                          onPressed: onRenameActiveAccount,
+                        ),
+                      ],
                     ),
                   ],
                 ),
@@ -153,7 +180,7 @@ class HomeDashboardView extends StatelessWidget {
                       ),
                       const SizedBox(width: 6),
                       Text(
-                        isOnline ? '${networkName.toUpperCase()} #$chainHeight' : 'Offline',
+                        isOnline ? _formatNetworkName(networkName) : 'Offline',
                         style: TextStyle(
                           fontSize: 11,
                           fontWeight: FontWeight.w600,
@@ -283,21 +310,6 @@ class HomeDashboardView extends StatelessWidget {
                     ],
                   ),
                 ),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Text(
-                      'Nonce: $nonce  •  Peers: $peerCount',
-                      style: const TextStyle(color: Colors.white70, fontSize: 11),
-                    ),
-                    const Spacer(),
-                    Text(
-                      syncing ? 'Syncing...' : statusMsg,
-                      style: const TextStyle(color: Colors.white70, fontSize: 11),
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ],
-                ),
               ],
             ),
           ),
@@ -310,12 +322,12 @@ class HomeDashboardView extends StatelessWidget {
           ),
           const SizedBox(height: 10),
           GridView.count(
-            crossAxisCount: 3,
+            crossAxisCount: 4,
             shrinkWrap: true,
             physics: const NeverScrollableScrollPhysics(),
             mainAxisSpacing: 10,
             crossAxisSpacing: 10,
-            childAspectRatio: 1.15,
+            childAspectRatio: 0.95,
             children: [
               _ServiceTile(
                 icon: Icons.north_east_rounded,
@@ -346,6 +358,12 @@ class HomeDashboardView extends StatelessWidget {
                 label: 'Network',
                 color: const Color(0xFF8B5CF6),
                 onTap: onOpenNetwork,
+              ),
+              _ServiceTile(
+                icon: Icons.key_rounded,
+                label: 'Import Key',
+                color: const Color(0xFF14B8A6),
+                onTap: onOpenImportKey,
               ),
               _ServiceTile(
                 icon: Icons.manage_accounts_rounded,
