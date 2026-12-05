@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'crypto/quickpay_crypto.dart';
 import 'models/quickpay_tx.dart';
+import 'screens/payment_result_splash.dart';
 import 'screens/splash_onboarding.dart';
 import 'screens/wallet_views.dart';
 import 'services/rpc_client.dart';
@@ -672,9 +673,11 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
       tx.sign(QuickPayCrypto.hexToBytes(acc.privkeyHex));
       final txid = await _rpc.sendRawTransaction(tx, versionTag: _versionTag, p2pPort: _p2pPort);
       if (mounted) {
-        await showBroadcastSuccessDialog(
+        await showPaymentResultSplash(
           context,
+          success: true,
           title: 'Payment Sent',
+          subtitle: 'Your transaction has been broadcast to the QuickPay network.',
           amount: amt,
           fee: fee,
           toAddress: toAddr,
@@ -685,7 +688,14 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
       await _refreshBalance();
       return true;
     } catch (e) {
-      _showSnack('Send failed: $e', error: true);
+      if (mounted) {
+        await showPaymentResultSplash(
+          context,
+          success: false,
+          title: 'Payment Failed',
+          subtitle: e.toString().replaceFirst('Exception: ', ''),
+        );
+      }
       return false;
     } finally {
       if (mounted) setState(() => _sendingTx = false);
@@ -747,9 +757,11 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
       tx.counterSignRecipient(QuickPayCrypto.hexToBytes(acc.privkeyHex), acc.pubkeyHex);
       final txid = await _rpc.sendRawTransaction(tx, versionTag: _versionTag, p2pPort: _p2pPort);
       if (mounted) {
-        await showBroadcastSuccessDialog(
+        await showPaymentResultSplash(
           context,
+          success: true,
           title: 'QR-Pay Accepted',
+          subtitle: 'Counter-signed and broadcast to the QuickPay network.',
           amount: tx.amount,
           fee: tx.fee,
           toAddress: tx.to,
@@ -759,7 +771,14 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
       }
       await _refreshBalance();
     } catch (e) {
-      _showSnack('QR-Pay Accept failed: $e', error: true);
+      if (mounted) {
+        await showPaymentResultSplash(
+          context,
+          success: false,
+          title: 'QR-Pay Failed',
+          subtitle: e.toString().replaceFirst('Exception: ', ''),
+        );
+      }
     }
   }
 
