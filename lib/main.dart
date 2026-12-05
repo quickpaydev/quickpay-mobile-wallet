@@ -84,6 +84,8 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
 
   Timer? _pollTimer;
   bool _refreshInFlight = false;
+  bool _refreshQueued = false;
+  bool _showRpcToken = false;
   late final PageController _mainPageCtrl;
 
   int _tabIndex = 0; // 0: Home, 1: Activity, 2: QR-Pay, 3: Network, 4: Account
@@ -242,7 +244,11 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
 
   Future<void> _refreshBalance({bool silent = false}) async {
     final acc = _activeAccount;
-    if (acc == null || _refreshInFlight) return;
+    if (acc == null) return;
+    if (_refreshInFlight) {
+      _refreshQueued = true;
+      return;
+    }
     _refreshInFlight = true;
     try {
       Map<String, dynamic>? overview;
@@ -292,6 +298,10 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
       });
     } finally {
       _refreshInFlight = false;
+      if (_refreshQueued && mounted) {
+        _refreshQueued = false;
+        _refreshBalance(silent: true);
+      }
     }
   }
 
@@ -1023,39 +1033,10 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
   }
 
   void _inspectTx(Map<String, dynamic> tx) {
-    final txId = tx['tx_id']?.toString() ?? '-';
-    showModalBottomSheet<void>(
-      context: context,
-      showDragHandle: true,
-      builder: (ctx) => Padding(
-        padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text('Transaction Details', style: Theme.of(ctx).textTheme.titleLarge),
-            const SizedBox(height: 12),
-            Text('Direction: ${tx['direction']}'),
-            Text('Amount: ${tx['amount']} QP'),
-            Text('Fee: ${tx['fee'] ?? '0.00000000'} QP'),
-            Text('Status: ${tx['in_mempool'] == true ? 'Pending (Mempool)' : 'Confirmed (${tx['confirmations'] ?? 0} confs)'}'),
-            Text('Block Height: #${tx['block_height'] ?? '-'}'),
-            Text('From: ${tx['from'] ?? '-'}', style: const TextStyle(fontFamily: 'monospace', fontSize: 12)),
-            Text('To: ${tx['to'] ?? '-'}', style: const TextStyle(fontFamily: 'monospace', fontSize: 12)),
-            const SizedBox(height: 8),
-            SelectableText('TX ID: $txId', style: const TextStyle(fontFamily: 'monospace', fontSize: 11)),
-            const SizedBox(height: 14),
-            FilledButton.icon(
-              icon: const Icon(Icons.copy),
-              label: const Text('Copy TX ID'),
-              onPressed: () {
-                _copyText(txId, 'TX ID copied');
-                Navigator.pop(ctx);
-              },
-            ),
-          ],
-        ),
-      ),
+    showTransactionDetailsSheet(
+      context,
+      tx: tx,
+      onCopy: (v) => _copyText(v, 'Copied to clipboard'),
     );
   }
 
@@ -1168,20 +1149,12 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
               delta = (page - i).abs().clamp(0.0, 1.0);
             }
             final eased = Curves.easeOutCubic.transform(delta);
-            final opacity = (1.0 - eased * 0.55).clamp(0.35, 1.0);
-            final scale = 1.0 - eased * 0.03;
-            final sigma = eased * 1.8;
-            Widget content = Transform.scale(
+            final opacity = (1.0 - eased * 0.50).clamp(0.40, 1.0);
+            final scale = 1.0 - eased * 0.025;
+            return Transform.scale(
               scale: scale,
               child: Opacity(opacity: opacity, child: child),
             );
-            if (sigma > 0.1) {
-              content = ImageFiltered(
-                imageFilter: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
-                child: content,
-              );
-            }
-            return content;
           },
           child: pages[i],
         ),
@@ -1382,63 +1355,50 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
         const SizedBox(height: 18),
 
         Text(
-          'Node & Preferences',
+          'Preferences',
           style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
         ),
         const SizedBox(height: 8),
         Container(
-          padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
-            color: cs.surfaceContainerHighest.withOpacity(0.35),
+            color: cs.surfaceContainerHighest.withOpacity(0.32),
             borderRadius: BorderRadius.circular(18),
             border: Border.all(color: cs.outlineVariant.withOpacity(0.35)),
           ),
           child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Dark Mode'),
+                secondary: CircleAvatar(
+                  radius: 18,
+                  backgroundColor: const Color(0xFF6366F1).withOpacity(0.16),
+                  child: Icon(
+                    widget.darkMode ? Icons.dark_mode_rounded : Icons.light_mode_rounded,
+                    color: const Color(0xFF818CF8),
+                    size: 18,
+                  ),
+                ),
+                title: const Text('Dark Mode', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14)),
+                subtitle: Text(
+                  widget.darkMode ? 'Deep OLED night theme' : 'Clean daylight theme',
+                  style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+                ),
                 value: widget.darkMode,
                 onChanged: widget.onToggleDark,
               ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: _rpcUrlCtrl,
-                decoration: const InputDecoration(labelText: 'Node RPC URL', border: OutlineInputBorder()),
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: _rpcTokenCtrl,
-                obscureText: true,
-                decoration: const InputDecoration(labelText: 'RPC Bearer Token', border: OutlineInputBorder()),
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: _explorerUrlCtrl,
-                decoration: const InputDecoration(labelText: 'Explorer API URL', border: OutlineInputBorder()),
-              ),
-              const SizedBox(height: 14),
-              FilledButton(
-                style: FilledButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 14)),
-                onPressed: () async {
-                  final prefs = await SharedPreferences.getInstance();
-                  _rpc.rpcUrl = _rpcUrlCtrl.text.trim();
-                  _rpc.rpcToken = _rpcTokenCtrl.text.trim();
-                  _rpc.explorerUrl = _explorerUrlCtrl.text.trim();
-                  await prefs.setString('rpc_url', _rpc.rpcUrl);
-                  await prefs.setString('rpc_token', _rpc.rpcToken);
-                  await prefs.setString('explorer_url', _rpc.explorerUrl);
-                  _showSnack('Settings saved');
-                  await _refreshBalance();
-                },
-                child: const Text('Save & Reconnect'),
-              ),
-              const SizedBox(height: 10),
-              OutlinedButton.icon(
-                icon: const Icon(Icons.replay),
-                label: const Text('Replay Welcome / Onboarding'),
-                onPressed: () async {
+              const Divider(height: 1),
+              ListTile(
+                leading: CircleAvatar(
+                  radius: 18,
+                  backgroundColor: const Color(0xFF0EA5E9).withOpacity(0.16),
+                  child: const Icon(Icons.auto_awesome_rounded, color: Color(0xFF38BDF8), size: 18),
+                ),
+                title: const Text('Replay Welcome Tour', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14)),
+                subtitle: Text(
+                  'Preview splash & onboarding screens',
+                  style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+                ),
+                trailing: const Icon(Icons.chevron_right_rounded),
+                onTap: () async {
                   final prefs = await SharedPreferences.getInstance();
                   await prefs.setBool('onboarding_completed', false);
                   if (!mounted) return;
@@ -1452,6 +1412,84 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
                       ),
                     ),
                   );
+                },
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 18),
+
+        Text(
+          'Node & Explorer Endpoints',
+          style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
+        ),
+        const SizedBox(height: 8),
+        Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: cs.surfaceContainerHighest.withOpacity(0.32),
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(color: cs.outlineVariant.withOpacity(0.35)),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              TextField(
+                controller: _rpcUrlCtrl,
+                decoration: InputDecoration(
+                  prefixIcon: const Icon(Icons.dns_outlined, size: 20),
+                  labelText: 'Node RPC URL',
+                  filled: true,
+                  fillColor: cs.surface.withOpacity(0.45),
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _rpcTokenCtrl,
+                obscureText: !_showRpcToken,
+                decoration: InputDecoration(
+                  prefixIcon: const Icon(Icons.vpn_key_outlined, size: 20),
+                  labelText: 'RPC Bearer Token',
+                  filled: true,
+                  fillColor: cs.surface.withOpacity(0.45),
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
+                  suffixIcon: IconButton(
+                    tooltip: _showRpcToken ? 'Hide token' : 'Show token',
+                    icon: Icon(_showRpcToken ? Icons.visibility_off : Icons.visibility, size: 18),
+                    onPressed: () => setState(() => _showRpcToken = !_showRpcToken),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _explorerUrlCtrl,
+                decoration: InputDecoration(
+                  prefixIcon: const Icon(Icons.travel_explore_outlined, size: 20),
+                  labelText: 'Explorer API URL',
+                  filled: true,
+                  fillColor: cs.surface.withOpacity(0.45),
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
+                ),
+              ),
+              const SizedBox(height: 14),
+              FilledButton.icon(
+                style: FilledButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(vertical: 14),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                ),
+                icon: const Icon(Icons.sync_rounded),
+                label: const Text('Save & Reconnect'),
+                onPressed: () async {
+                  final prefs = await SharedPreferences.getInstance();
+                  _rpc.rpcUrl = _rpcUrlCtrl.text.trim();
+                  _rpc.rpcToken = _rpcTokenCtrl.text.trim();
+                  _rpc.explorerUrl = _explorerUrlCtrl.text.trim();
+                  await prefs.setString('rpc_url', _rpc.rpcUrl);
+                  await prefs.setString('rpc_token', _rpc.rpcToken);
+                  await prefs.setString('explorer_url', _rpc.explorerUrl);
+                  _showSnack('Settings saved');
+                  await _refreshBalance();
                 },
               ),
             ],

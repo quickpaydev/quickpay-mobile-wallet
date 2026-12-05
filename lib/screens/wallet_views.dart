@@ -1002,7 +1002,7 @@ class _TxTileCard extends StatelessWidget {
   }
 }
 
-class SendPage extends StatelessWidget {
+class SendPage extends StatefulWidget {
   final WalletAccount? activeAccount;
   final String balance;
   final TextEditingController toCtrl;
@@ -1011,7 +1011,7 @@ class SendPage extends StatelessWidget {
   final bool busy;
   final bool deductFeeFromAmount;
   final ValueChanged<bool> onToggleDeductFee;
-  final VoidCallback onEstimateFee;
+  final Future<void> Function() onEstimateFee;
   final Future<void> Function() onScanRecipient;
   final Future<void> Function() onSend;
 
@@ -1031,17 +1031,25 @@ class SendPage extends StatelessWidget {
   });
 
   @override
+  State<SendPage> createState() => _SendPageState();
+}
+
+class _SendPageState extends State<SendPage> {
+  bool _localBusy = false;
+
+  @override
   Widget build(BuildContext context) {
+    final busy = _localBusy || widget.busy;
     BigInt enteredUnits = BigInt.zero;
     BigInt feeUnits = BigInt.zero;
     try {
-      enteredUnits = P2PTxQKH.parseUnits(amtCtrl.text);
+      enteredUnits = P2PTxQKH.parseUnits(widget.amtCtrl.text);
     } catch (_) {}
     try {
-      feeUnits = P2PTxQKH.parseUnits(feeCtrl.text);
+      feeUnits = P2PTxQKH.parseUnits(widget.feeCtrl.text);
     } catch (_) {}
-    final availUnits = P2PTxQKH.parseUnits(balance);
-    final autoDeduct = deductFeeFromAmount ||
+    final availUnits = P2PTxQKH.parseUnits(widget.balance);
+    final autoDeduct = widget.deductFeeFromAmount ||
         (enteredUnits > feeUnits && enteredUnits <= availUnits && (enteredUnits + feeUnits) > availUnits);
     final recvUnits = autoDeduct ? (enteredUnits - feeUnits) : enteredUnits;
     final totalUnits = recvUnits + feeUnits;
@@ -1063,11 +1071,13 @@ class SendPage extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          activeAccount?.label ?? 'Active Wallet',
+                          widget.activeAccount?.label.isNotEmpty == true
+                              ? widget.activeAccount!.label
+                              : 'QP-User',
                           style: const TextStyle(fontWeight: FontWeight.bold),
                         ),
                         Text(
-                          'Available: $balance QP',
+                          'Available: ${widget.balance} QP',
                           style: Theme.of(context).textTheme.bodySmall,
                         ),
                       ],
@@ -1079,7 +1089,7 @@ class SendPage extends StatelessWidget {
           ),
           const SizedBox(height: 14),
           TextField(
-            controller: toCtrl,
+            controller: widget.toCtrl,
             decoration: InputDecoration(
               labelText: 'Recipient Address (Qh...)',
               border: const OutlineInputBorder(),
@@ -1091,15 +1101,15 @@ class SendPage extends StatelessWidget {
                     icon: const Icon(Icons.paste),
                     onPressed: () async {
                       final data = await Clipboard.getData('text/plain');
-                      if (data?.text != null) {
-                        toCtrl.text = data!.text!.trim();
+                      if (data?.text != null && mounted) {
+                        setState(() => widget.toCtrl.text = data!.text!.trim());
                       }
                     },
                   ),
                   IconButton(
                     tooltip: 'Scan QR',
                     icon: const Icon(Icons.qr_code_scanner),
-                    onPressed: onScanRecipient,
+                    onPressed: widget.onScanRecipient,
                   ),
                 ],
               ),
@@ -1107,16 +1117,16 @@ class SendPage extends StatelessWidget {
           ),
           const SizedBox(height: 12),
           TextField(
-            controller: amtCtrl,
+            controller: widget.amtCtrl,
             keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            onChanged: (_) => (context as Element).markNeedsBuild(),
+            onChanged: (_) => setState(() {}),
             decoration: InputDecoration(
               labelText: 'Amount (QP)',
               border: const OutlineInputBorder(),
               suffixIcon: TextButton(
                 onPressed: () {
-                  amtCtrl.text = balance;
-                  onToggleDeductFee(true);
+                  setState(() => widget.amtCtrl.text = widget.balance);
+                  widget.onToggleDeductFee(true);
                 },
                 child: const Text('Max'),
               ),
@@ -1124,14 +1134,17 @@ class SendPage extends StatelessWidget {
           ),
           const SizedBox(height: 12),
           TextField(
-            controller: feeCtrl,
+            controller: widget.feeCtrl,
             keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            onChanged: (_) => (context as Element).markNeedsBuild(),
+            onChanged: (_) => setState(() {}),
             decoration: InputDecoration(
               labelText: 'Network Fee (QP)',
               border: const OutlineInputBorder(),
               suffixIcon: TextButton(
-                onPressed: onEstimateFee,
+                onPressed: () async {
+                  await widget.onEstimateFee();
+                  if (mounted) setState(() {});
+                },
                 child: const Text('Estimate'),
               ),
             ),
@@ -1141,8 +1154,11 @@ class SendPage extends StatelessWidget {
             contentPadding: EdgeInsets.zero,
             title: const Text('Deduct fee from amount', style: TextStyle(fontSize: 14)),
             subtitle: const Text('Pay fee from available coin balance', style: TextStyle(fontSize: 12)),
-            value: deductFeeFromAmount,
-            onChanged: onToggleDeductFee,
+            value: widget.deductFeeFromAmount,
+            onChanged: (v) {
+              widget.onToggleDeductFee(v);
+              setState(() {});
+            },
           ),
           if (enteredUnits > BigInt.zero) ...[
             const SizedBox(height: 8),
@@ -1164,6 +1180,7 @@ class SendPage extends StatelessWidget {
           ],
           const SizedBox(height: 20),
           FilledButton.icon(
+            style: FilledButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 14)),
             icon: busy
                 ? const SizedBox(
                     width: 18,
@@ -1172,7 +1189,16 @@ class SendPage extends StatelessWidget {
                   )
                 : const Icon(Icons.send_rounded),
             label: Text(busy ? 'Broadcasting...' : 'Sign & Broadcast'),
-            onPressed: busy ? null : onSend,
+            onPressed: busy
+                ? null
+                : () async {
+                    setState(() => _localBusy = true);
+                    try {
+                      await widget.onSend();
+                    } finally {
+                      if (mounted) setState(() => _localBusy = false);
+                    }
+                  },
           ),
         ],
       ),
@@ -1385,97 +1411,171 @@ class _QrPayTabViewState extends State<QrPayTabView> {
           switchInCurve: Curves.easeOutCubic,
           switchOutCurve: Curves.easeInCubic,
           child: _mode == 0
-              ? Container(
+              ? Column(
                   key: const ValueKey('qr_accept'),
-                  padding: const EdgeInsets.all(16),
-                  decoration: BoxDecoration(
-                    color: cs.surfaceContainerHighest.withOpacity(0.35),
-                    borderRadius: BorderRadius.circular(18),
-                    border: Border.all(color: cs.outlineVariant.withOpacity(0.35)),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Text(
-                        'Accept QR-Pay Payment',
-                        style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        Text(
+                          'Accept QR-Pay',
+                          style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
+                        ),
+                        const Spacer(),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF0EA5E9).withOpacity(0.14),
+                            borderRadius: BorderRadius.circular(20),
+                          ),
+                          child: const Text(
+                            '2-Party Mutual',
+                            style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFF38BDF8)),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: _QrActionCard(
+                            icon: Icons.qr_code_scanner_rounded,
+                            label: 'Scan Camera',
+                            subtitle: 'Point at QR',
+                            color: const Color(0xFF0EA5E9),
+                            onTap: widget.onScanCamera,
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: _QrActionCard(
+                            icon: Icons.content_paste_rounded,
+                            label: 'Paste TLV',
+                            subtitle: 'From clipboard',
+                            color: const Color(0xFF14B8A6),
+                            onTap: () async {
+                              final d = await Clipboard.getData('text/plain');
+                              if (d?.text != null && mounted) {
+                                setState(() => widget.qrInputCtrl.text = d!.text!.trim());
+                              }
+                            },
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    Container(
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        color: cs.surfaceContainerHighest.withOpacity(0.32),
+                        borderRadius: BorderRadius.circular(18),
+                        border: Border.all(color: cs.outlineVariant.withOpacity(0.35)),
                       ),
-                      const SizedBox(height: 12),
-                      Row(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          Expanded(
-                            child: OutlinedButton.icon(
-                              icon: const Icon(Icons.camera_alt_outlined),
-                              label: const Text('Scan Camera'),
-                              onPressed: widget.onScanCamera,
+                          TextField(
+                            controller: widget.qrInputCtrl,
+                            maxLines: 3,
+                            style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
+                            onChanged: (_) => setState(() {}),
+                            decoration: InputDecoration(
+                              labelText: 'QPQR1:... TLV Payload',
+                              hintText: 'Paste QPQR1:0000201... payload here',
+                              filled: true,
+                              fillColor: cs.surface.withOpacity(0.5),
+                              border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
+                              suffixIcon: widget.qrInputCtrl.text.isNotEmpty
+                                  ? IconButton(
+                                      tooltip: 'Clear',
+                                      icon: const Icon(Icons.close, size: 18),
+                                      onPressed: () => setState(() => widget.qrInputCtrl.clear()),
+                                    )
+                                  : null,
                             ),
                           ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: OutlinedButton.icon(
-                              icon: const Icon(Icons.paste),
-                              label: const Text('Paste TLV'),
-                              onPressed: () async {
-                                final d = await Clipboard.getData('text/plain');
-                                if (d?.text != null) {
-                                  setState(() => widget.qrInputCtrl.text = d!.text!.trim());
-                                }
-                              },
+                          if (parsedPreview != null) ...[
+                            const SizedBox(height: 14),
+                            Container(
+                              padding: const EdgeInsets.all(16),
+                              decoration: BoxDecoration(
+                                gradient: LinearGradient(
+                                  begin: Alignment.topLeft,
+                                  end: Alignment.bottomRight,
+                                  colors: [
+                                    const Color(0xFF064E3B).withOpacity(0.55),
+                                    const Color(0xFF047857).withOpacity(0.35),
+                                  ],
+                                ),
+                                borderRadius: BorderRadius.circular(16),
+                                border: Border.all(color: const Color(0xFF22C55E).withOpacity(0.55)),
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    children: [
+                                      const Icon(Icons.verified_rounded, color: Color(0xFF22C55E), size: 18),
+                                      const SizedBox(width: 6),
+                                      const Text(
+                                        'Verified QPQR1 Receipt',
+                                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                                      ),
+                                      const Spacer(),
+                                      Text(
+                                        'Nonce #${parsedPreview.nonce}',
+                                        style: TextStyle(fontSize: 11, color: cs.onSurfaceVariant),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 10),
+                                  Text(
+                                    '${parsedPreview.amount} QP',
+                                    style: const TextStyle(
+                                      fontSize: 24,
+                                      fontWeight: FontWeight.bold,
+                                      color: Colors.white,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 8),
+                                  _InfoRow(label: 'Network Fee', value: '${parsedPreview.fee} QP'),
+                                  _InfoRow(label: 'From Payer', value: _shortAddr(parsedPreview.from)),
+                                  _InfoRow(label: 'To Recipient', value: _shortAddr(parsedPreview.to)),
+                                ],
+                              ),
                             ),
+                          ] else if (parseError != null) ...[
+                            const SizedBox(height: 10),
+                            Container(
+                              padding: const EdgeInsets.all(10),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFEF4444).withOpacity(0.12),
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(color: const Color(0xFFEF4444).withOpacity(0.4)),
+                              ),
+                              child: Text(
+                                parseError,
+                                style: const TextStyle(color: Color(0xFFEF4444), fontSize: 12),
+                              ),
+                            ),
+                          ],
+                          const SizedBox(height: 14),
+                          FilledButton.icon(
+                            style: FilledButton.styleFrom(
+                              backgroundColor: const Color(0xFF0EA5E9),
+                              foregroundColor: Colors.white,
+                              padding: const EdgeInsets.symmetric(vertical: 14),
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                            ),
+                            icon: const Icon(Icons.verified_user_outlined),
+                            label: const Text('Counter-Sign & Broadcast'),
+                            onPressed: widget.onAcceptBroadcast,
                           ),
                         ],
                       ),
-                      const SizedBox(height: 12),
-                      TextField(
-                        controller: widget.qrInputCtrl,
-                        maxLines: 3,
-                        onChanged: (_) => setState(() {}),
-                        decoration: const InputDecoration(
-                          labelText: 'QPQR1:... TLV Payload',
-                          border: OutlineInputBorder(),
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      if (parsedPreview != null)
-                        Container(
-                          padding: const EdgeInsets.all(14),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFF16A34A).withOpacity(0.12),
-                            borderRadius: BorderRadius.circular(14),
-                            border: Border.all(color: const Color(0xFF22C55E).withOpacity(0.45)),
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              const Row(
-                                children: [
-                                  Icon(Icons.verified, color: Color(0xFF22C55E), size: 18),
-                                  SizedBox(width: 6),
-                                  Text('Valid QPQR1 TLV Payload', style: TextStyle(fontWeight: FontWeight.bold)),
-                                ],
-                              ),
-                              const SizedBox(height: 8),
-                              _InfoRow(label: 'Amount', value: '${parsedPreview.amount} QP'),
-                              _InfoRow(label: 'Fee', value: '${parsedPreview.fee} QP'),
-                              _InfoRow(label: 'From', value: _shortAddr(parsedPreview.from)),
-                              _InfoRow(label: 'To', value: _shortAddr(parsedPreview.to)),
-                            ],
-                          ),
-                        )
-                      else if (parseError != null)
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: 8),
-                          child: Text(parseError, style: const TextStyle(color: Color(0xFFEF4444), fontSize: 12)),
-                        ),
-                      const SizedBox(height: 14),
-                      FilledButton.icon(
-                        style: FilledButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 14)),
-                        icon: const Icon(Icons.check_circle_outline),
-                        label: const Text('Counter-Sign & Broadcast'),
-                        onPressed: widget.onAcceptBroadcast,
-                      ),
-                    ],
-                  ),
+                    ),
+                  ],
                 )
               : Container(
                   key: const ValueKey('qr_create'),
@@ -1993,4 +2093,317 @@ Future<void> showBroadcastSuccessDialog(
       ],
     ),
   );
+}
+
+class _QrActionCard extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final String subtitle;
+  final Color color;
+  final VoidCallback onTap;
+
+  const _QrActionCard({
+    required this.icon,
+    required this.label,
+    required this.subtitle,
+    required this.color,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return Material(
+      color: cs.surfaceContainerHighest.withOpacity(0.42),
+      borderRadius: BorderRadius.circular(16),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(16),
+        child: Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: color.withOpacity(0.35)),
+          ),
+          child: Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: color.withOpacity(0.16),
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(icon, color: color, size: 20),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(label, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                    Text(subtitle, style: TextStyle(fontSize: 11, color: cs.onSurfaceVariant)),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+Future<void> showTransactionDetailsSheet(
+  BuildContext context, {
+  required Map<String, dynamic> tx,
+  required ValueChanged<String> onCopy,
+}) {
+  return showGeneralDialog<void>(
+    context: context,
+    barrierDismissible: true,
+    barrierLabel: 'Transaction Details',
+    barrierColor: Colors.black.withOpacity(0.68),
+    transitionDuration: const Duration(milliseconds: 340),
+    pageBuilder: (ctx, _, __) => _TxDetailsDialog(tx: tx, onCopy: onCopy),
+    transitionBuilder: (_, anim, __, child) {
+      final curved = CurvedAnimation(parent: anim, curve: Curves.easeOutCubic);
+      return FadeTransition(
+        opacity: curved,
+        child: SlideTransition(
+          position: Tween<Offset>(begin: const Offset(0, 0.10), end: Offset.zero).animate(curved),
+          child: ScaleTransition(
+            scale: Tween<double>(begin: 0.94, end: 1.0).animate(curved),
+            child: child,
+          ),
+        ),
+      );
+    },
+  );
+}
+
+class _TxDetailsDialog extends StatefulWidget {
+  final Map<String, dynamic> tx;
+  final ValueChanged<String> onCopy;
+
+  const _TxDetailsDialog({required this.tx, required this.onCopy});
+
+  @override
+  State<_TxDetailsDialog> createState() => _TxDetailsDialogState();
+}
+
+class _TxDetailsDialogState extends State<_TxDetailsDialog> with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController(vsync: this, duration: const Duration(milliseconds: 420))..forward();
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final tx = widget.tx;
+    final dir = tx['direction']?.toString() ?? 'receive';
+    final isSend = dir == 'send';
+    final isCoinbase = dir == 'coinbase';
+    final inMempool = tx['in_mempool'] == true;
+    final confs = (tx['confirmations'] as num?)?.toInt() ?? 0;
+    final amt = tx['amount']?.toString() ?? '0.00000000';
+    final fee = tx['fee']?.toString() ?? '0.00000000';
+    final txId = tx['tx_id']?.toString() ?? '-';
+    final fromAddr = tx['from']?.toString() ?? '-';
+    final toAddr = tx['to']?.toString() ?? '-';
+
+    final Color accent = isSend
+        ? const Color(0xFFF97316)
+        : (isCoinbase ? const Color(0xFF8B5CF6) : const Color(0xFF22C55E));
+    final IconData icon = isSend
+        ? Icons.north_east_rounded
+        : (isCoinbase ? Icons.bolt_rounded : Icons.south_west_rounded);
+    final String dirTitle = isSend ? 'Outgoing Transfer' : (isCoinbase ? 'Mining Reward' : 'Incoming Transfer');
+    final String statusLabel = inMempool || confs == 0
+        ? 'Pending in Mempool'
+        : 'Confirmed • $confs ${confs == 1 ? "confirmation" : "confirmations"}';
+
+    return Center(
+      child: Material(
+        color: Colors.transparent,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 420),
+          child: Container(
+            margin: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+            decoration: BoxDecoration(
+              color: cs.surface,
+              borderRadius: BorderRadius.circular(24),
+              border: Border.all(color: accent.withOpacity(0.35), width: 1.4),
+              boxShadow: [
+                BoxShadow(
+                  color: accent.withOpacity(0.22),
+                  blurRadius: 28,
+                  offset: const Offset(0, 12),
+                ),
+              ],
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.fromLTRB(20, 20, 20, 18),
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: [accent.withOpacity(0.22), accent.withOpacity(0.06)],
+                    ),
+                  ),
+                  child: Column(
+                    children: [
+                      CircleAvatar(
+                        radius: 26,
+                        backgroundColor: accent.withOpacity(0.18),
+                        child: Icon(icon, color: accent, size: 28),
+                      ),
+                      const SizedBox(height: 10),
+                      Text(dirTitle, style: TextStyle(fontSize: 13, color: cs.onSurfaceVariant, fontWeight: FontWeight.w600)),
+                      const SizedBox(height: 4),
+                      Text(
+                        '${isSend ? "-" : "+"}$amt QP',
+                        style: TextStyle(fontSize: 26, fontWeight: FontWeight.bold, color: accent),
+                      ),
+                      const SizedBox(height: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: (inMempool || confs == 0 ? const Color(0xFFF59E0B) : const Color(0xFF22C55E))
+                              .withOpacity(0.16),
+                          borderRadius: BorderRadius.circular(20),
+                        ),
+                        child: Text(
+                          statusLabel,
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                            color: inMempool || confs == 0 ? const Color(0xFFF59E0B) : const Color(0xFF22C55E),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                AnimatedBuilder(
+                  animation: _ctrl,
+                  builder: (_, child) {
+                    final t = Curves.easeOutCubic.transform(_ctrl.value);
+                    return Opacity(
+                      opacity: t,
+                      child: Transform.translate(
+                        offset: Offset(0, (1 - t) * 14),
+                        child: child,
+                      ),
+                    );
+                  },
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(18, 14, 18, 18),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        _InfoRow(label: 'Block Height', value: '#${tx['block_height'] ?? 'Pending'}'),
+                        const Divider(height: 1),
+                        _InfoRow(label: 'Timestamp', value: _formatUnixTime(tx['timestamp'])),
+                        const Divider(height: 1),
+                        _InfoRow(label: 'Network Fee', value: '$fee QP'),
+                        const Divider(height: 1),
+                        _InfoRow(label: 'Nonce', value: '${tx['nonce'] ?? '-'}'),
+                        const Divider(height: 1),
+                        _CopyableDetailRow(label: 'From', value: fromAddr, onCopy: () => widget.onCopy(fromAddr)),
+                        const Divider(height: 1),
+                        _CopyableDetailRow(label: 'To', value: toAddr, onCopy: () => widget.onCopy(toAddr)),
+                        const SizedBox(height: 10),
+                        Container(
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
+                            color: cs.surfaceContainerHighest.withOpacity(0.45),
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text('Transaction ID', style: TextStyle(fontSize: 11, color: cs.onSurfaceVariant)),
+                              const SizedBox(height: 4),
+                              SelectableText(txId, style: const TextStyle(fontFamily: 'monospace', fontSize: 11)),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 14),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: OutlinedButton.icon(
+                                icon: const Icon(Icons.copy, size: 16),
+                                label: const Text('Copy TX ID'),
+                                onPressed: () => widget.onCopy(txId),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: FilledButton(
+                                onPressed: () => Navigator.of(context).pop(),
+                                child: const Text('Close'),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _CopyableDetailRow extends StatelessWidget {
+  final String label;
+  final String value;
+  final VoidCallback onCopy;
+
+  const _CopyableDetailRow({required this.label, required this.value, required this.onCopy});
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onCopy,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        child: Row(
+          children: [
+            Text(label, style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: Colors.grey)),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                _shortAddr(value),
+                textAlign: TextAlign.right,
+                style: const TextStyle(fontFamily: 'monospace', fontSize: 12, fontWeight: FontWeight.w600),
+              ),
+            ),
+            const SizedBox(width: 6),
+            const Icon(Icons.copy_rounded, size: 14, color: Colors.grey),
+          ],
+        ),
+      ),
+    );
+  }
 }
