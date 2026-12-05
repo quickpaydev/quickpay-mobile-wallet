@@ -19,6 +19,7 @@ jobs:
         run: |
           if [ ! -d "ios" ]; then
             flutter create --platforms=ios,android --org com.quickpay.wallet --project-name quickpay_mobile .
+            rm -f test/widget_test.dart
           fi
           /usr/libexec/PlistBuddy -c "Add :NSCameraUsageDescription string 'QuickPay Wallet uses the camera to scan QPQR1 payment barcodes.'" ios/Runner/Info.plist || \
           /usr/libexec/PlistBuddy -c "Set :NSCameraUsageDescription 'QuickPay Wallet uses the camera to scan QPQR1 payment barcodes.'" ios/Runner/Info.plist
