@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../crypto/quickpay_crypto.dart';
 
 class WalletAccount {
@@ -97,7 +97,6 @@ PassphraseStrength evaluatePassphraseStrength(String pass) {
 
 class WalletStore {
   static const _storageKey = 'quickpay_wallet_v2';
-  final FlutterSecureStorage _secure = const FlutterSecureStorage();
 
   List<WalletAccount> accounts = [];
   bool encrypted = false;
@@ -106,7 +105,8 @@ class WalletStore {
   String _saltHex = '';
 
   Future<void> load() async {
-    final raw = await _secure.read(key: _storageKey);
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(_storageKey);
     if (raw == null || raw.isEmpty) {
       accounts = [];
       encrypted = false;
@@ -133,9 +133,10 @@ class WalletStore {
     if (encrypted) {
       await _saveEncrypted(_activePassphrase);
     } else {
-      await _secure.write(
-        key: _storageKey,
-        value: jsonEncode({
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(
+        _storageKey,
+        jsonEncode({
           'version': 1,
           'encrypted': false,
           'keys': accounts.map((a) => a.toJson()).toList(),
@@ -195,7 +196,8 @@ class WalletStore {
   }
 
   Future<void> unlock(String passphrase) async {
-    final raw = await _secure.read(key: _storageKey);
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(_storageKey);
     if (raw == null) throw StateError('No wallet data stored');
     final root = jsonDecode(raw) as Map<String, dynamic>;
     final dec = _decryptRoot(root, passphrase);
@@ -205,7 +207,8 @@ class WalletStore {
   }
 
   Future<WalletAccount> verifyPassphraseForExport(String passphrase, String address) async {
-    final raw = await _secure.read(key: _storageKey);
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(_storageKey);
     if (raw == null) throw StateError('No wallet data stored');
     final root = jsonDecode(raw) as Map<String, dynamic>;
     final dec = _decryptRoot(root, passphrase);
@@ -254,9 +257,10 @@ class WalletStore {
     final ct = _xorStream(keys[0], Uint8List.fromList(nonce), pt);
     final mac = QuickPayCrypto.sha3_256([...keys[1], ...nonce, ...ct]);
     _saltHex = QuickPayCrypto.bytesToHex(salt);
-    await _secure.write(
-      key: _storageKey,
-      value: jsonEncode({
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(
+      _storageKey,
+      jsonEncode({
         'version': 2,
         'encrypted': true,
         'kdf': 'QP-SHA3-512-20K',
