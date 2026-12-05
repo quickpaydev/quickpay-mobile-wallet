@@ -24,6 +24,26 @@ String _shortAddr(String addr) {
   return '${addr.substring(0, 10)}...${addr.substring(addr.length - 8)}';
 }
 
+const List<List<Color>> _cardPalettes = [
+  [Color(0xFF0A2540), Color(0xFF0369A1), Color(0xFF0284C7)], // Ocean Blue
+  [Color(0xFF064E3B), Color(0xFF047857), Color(0xFF10B981)], // Emerald Teal
+  [Color(0xFF312E81), Color(0xFF4338CA), Color(0xFF6366F1)], // Royal Indigo
+  [Color(0xFF4C1D95), Color(0xFF6D28D9), Color(0xFF8B5CF6)], // Midnight Violet
+  [Color(0xFF7C2D12), Color(0xFFC2410C), Color(0xFFF97316)], // Sunset Amber
+  [Color(0xFF831843), Color(0xFFBE185D), Color(0xFFEC4899)], // Crimson Rose
+  [Color(0xFF164E63), Color(0xFF0E7490), Color(0xFF06B6D4)], // Arctic Cyan
+  [Color(0xFF1E293B), Color(0xFF334155), Color(0xFF0F766E)], // Slate Jade
+];
+
+List<Color> _cardColorsForAddress(String address, int index) {
+  if (address.isEmpty) return _cardPalettes[index % _cardPalettes.length];
+  var hash = 0;
+  for (final code in address.codeUnits) {
+    hash = (hash * 31 + code) & 0x7FFFFFFF;
+  }
+  return _cardPalettes[(hash + index) % _cardPalettes.length];
+}
+
 String _formatUnixTime(dynamic ts) {
   if (ts == null) return '-';
   final sec = (ts is num) ? ts.toInt() : int.tryParse(ts.toString()) ?? 0;
@@ -388,24 +408,18 @@ class _SwipeableBalanceCardState extends State<_SwipeableBalanceCard> {
         itemBuilder: (_, idx) {
           final acc = widget.accounts.isEmpty ? null : widget.accounts[idx];
           final isActive = idx == widget.selectedAccountIndex;
-          return Container(
-            margin: const EdgeInsets.symmetric(horizontal: 2),
-            decoration: BoxDecoration(
-              gradient: const LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [Color(0xFF0A2540), Color(0xFF0369A1), Color(0xFF0284C7)],
-              ),
-              borderRadius: BorderRadius.circular(20),
-              boxShadow: [
-                BoxShadow(
-                  color: const Color(0xFF0284C7).withOpacity(0.28),
-                  blurRadius: 18,
-                  offset: const Offset(0, 8),
-                ),
-              ],
-            ),
-            padding: const EdgeInsets.all(18),
+          final colors = _cardColorsForAddress(acc?.address ?? '', idx);
+
+          return _HoldToPayMeCard(
+            colors: colors,
+            onTriggered: acc == null
+                ? null
+                : () => _showPayMeQrDialog(
+                      context,
+                      account: acc,
+                      colors: colors,
+                      onCopy: widget.onCopy,
+                    ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -509,6 +523,235 @@ class _SwipeableBalanceCardState extends State<_SwipeableBalanceCard> {
       ),
     );
   }
+}
+
+class _HoldToPayMeCard extends StatefulWidget {
+  final List<Color> colors;
+  final VoidCallback? onTriggered;
+  final Widget child;
+
+  const _HoldToPayMeCard({
+    required this.colors,
+    required this.onTriggered,
+    required this.child,
+  });
+
+  @override
+  State<_HoldToPayMeCard> createState() => _HoldToPayMeCardState();
+}
+
+class _HoldToPayMeCardState extends State<_HoldToPayMeCard> with SingleTickerProviderStateMixin {
+  late final AnimationController _holdCtrl;
+  Offset? _downPos;
+  bool _fired = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _holdCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(seconds: 2),
+    )..addStatusListener((status) {
+        if (status == AnimationStatus.completed && !_fired) {
+          _fired = true;
+          HapticFeedback.mediumImpact();
+          widget.onTriggered?.call();
+          _holdCtrl.reset();
+        }
+      });
+  }
+
+  @override
+  void dispose() {
+    _holdCtrl.dispose();
+    super.dispose();
+  }
+
+  void _startHold(Offset pos) {
+    if (widget.onTriggered == null) return;
+    _downPos = pos;
+    _fired = false;
+    _holdCtrl.forward(from: 0);
+  }
+
+  void _cancelHold() {
+    _downPos = null;
+    if (_holdCtrl.isAnimating || _holdCtrl.value > 0) {
+      _holdCtrl.reverse();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Listener(
+      behavior: HitTestBehavior.translucent,
+      onPointerDown: (e) => _startHold(e.position),
+      onPointerMove: (e) {
+        if (_downPos != null && (e.position - _downPos!).distance > 14) {
+          _cancelHold();
+        }
+      },
+      onPointerUp: (_) => _cancelHold(),
+      onPointerCancel: (_) => _cancelHold(),
+      child: AnimatedBuilder(
+        animation: _holdCtrl,
+        builder: (_, child) {
+          final p = _holdCtrl.value;
+          final scale = 1.0 - (p * 0.025);
+          return Transform.scale(
+            scale: scale,
+            child: Container(
+              margin: const EdgeInsets.symmetric(horizontal: 2),
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: widget.colors,
+                ),
+                borderRadius: BorderRadius.circular(20),
+                boxShadow: [
+                  BoxShadow(
+                    color: widget.colors.last.withOpacity(0.30),
+                    blurRadius: 18,
+                    offset: const Offset(0, 8),
+                  ),
+                ],
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: Stack(
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.all(18),
+                    child: child,
+                  ),
+                  if (p > 0.01)
+                    Positioned(
+                      left: 0,
+                      right: 0,
+                      bottom: 0,
+                      child: LinearProgressIndicator(
+                        value: p,
+                        minHeight: 4,
+                        backgroundColor: Colors.transparent,
+                        valueColor: const AlwaysStoppedAnimation<Color>(Colors.white),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          );
+        },
+        child: widget.child,
+      ),
+    );
+  }
+}
+
+Future<void> _showPayMeQrDialog(
+  BuildContext context, {
+  required WalletAccount account,
+  required List<Color> colors,
+  required ValueChanged<String> onCopy,
+}) {
+  return showGeneralDialog<void>(
+    context: context,
+    barrierDismissible: true,
+    barrierLabel: 'Pay Me',
+    barrierColor: Colors.black.withOpacity(0.72),
+    transitionDuration: const Duration(milliseconds: 340),
+    pageBuilder: (ctx, _, __) {
+      final cs = Theme.of(ctx).colorScheme;
+      return Center(
+        child: Material(
+          color: Colors.transparent,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 360),
+            child: Container(
+              margin: const EdgeInsets.symmetric(horizontal: 24),
+              padding: const EdgeInsets.all(22),
+              decoration: BoxDecoration(
+                color: cs.surface,
+                borderRadius: BorderRadius.circular(24),
+                border: Border.all(color: colors.last.withOpacity(0.45), width: 1.5),
+                boxShadow: [
+                  BoxShadow(
+                    color: colors.last.withOpacity(0.35),
+                    blurRadius: 28,
+                    offset: const Offset(0, 12),
+                  ),
+                ],
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Text(
+                    'Pay Me 😊💸',
+                    style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    account.label.isEmpty ? 'QP-User' : account.label,
+                    style: TextStyle(fontSize: 13, color: cs.onSurfaceVariant, fontWeight: FontWeight.w500),
+                  ),
+                  const SizedBox(height: 16),
+                  Container(
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(18),
+                      boxShadow: [
+                        BoxShadow(
+                          color: colors.last.withOpacity(0.18),
+                          blurRadius: 16,
+                        ),
+                      ],
+                    ),
+                    child: QrImageView(data: account.address, size: 210),
+                  ),
+                  const SizedBox(height: 14),
+                  SelectableText(
+                    account.address,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
+                  ),
+                  const SizedBox(height: 16),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          icon: const Icon(Icons.copy, size: 16),
+                          label: const Text('Copy'),
+                          onPressed: () => onCopy(account.address),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: FilledButton(
+                          style: FilledButton.styleFrom(backgroundColor: colors.last),
+                          onPressed: () => Navigator.of(ctx).pop(),
+                          child: const Text('Close'),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    },
+    transitionBuilder: (_, anim, __, child) {
+      final curved = CurvedAnimation(parent: anim, curve: Curves.easeOutBack);
+      return FadeTransition(
+        opacity: CurvedAnimation(parent: anim, curve: Curves.easeOut),
+        child: ScaleTransition(
+          scale: Tween<double>(begin: 0.84, end: 1.0).animate(curved),
+          child: child,
+        ),
+      );
+    },
+  );
 }
 
 class _SpeedometerBalanceText extends StatefulWidget {
