@@ -31,7 +31,7 @@ void main() {
     expect(tx.verifySignature(), isFalse);
 
     final qrPayload = tx.toQrPayload();
-    expect(qrPayload.startsWith('QPQR1:'), isTrue);
+    expect(qrPayload.startsWith('QPQR-R:'), isTrue);
 
     final scanned = P2PTxQKH.fromQrPayload(qrPayload);
     scanned.counterSignRecipient(privB, QuickPayCrypto.bytesToHex(pubB));

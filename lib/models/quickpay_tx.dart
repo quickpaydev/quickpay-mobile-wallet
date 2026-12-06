@@ -176,20 +176,11 @@ class P2PTxQKH {
   }
 
   String toQrPayload() {
-    final usePqQr = QuickPayCrypto.isPqPubkeyHex(pubkey) ||
-        sig.length > 999 ||
-        pubkey.length > 999 ||
-        from.length > 999 ||
-        to.length > 999 ||
-        script.length > 999;
-    final lenDigits = usePqQr ? 5 : 3;
-    final maxVal = usePqQr ? 99999 : 999;
-
     String tlv(String tag, String val) {
-      if (val.length > maxVal) {
-        throw ArgumentError('TLV field exceeds $maxVal bytes for tag $tag');
+      if (val.length > 99999) {
+        throw ArgumentError('TLV field exceeds 99999 bytes for tag $tag');
       }
-      return '$tag${val.length.toString().padLeft(lenDigits, '0')}$val';
+      return '$tag${val.length.toString().padLeft(5, '0')}$val';
     }
 
     final body = tlv('00', '01') +
@@ -201,10 +192,8 @@ class P2PTxQKH {
         tlv('06', script) +
         tlv('07', sig) +
         tlv('08', to);
-    final crcTagStub = usePqQr ? '6300004' : '63004';
-    final crc = QuickPayCrypto.hash256HexUtf8('$body$crcTagStub').substring(0, 4);
-    final prefix = usePqQr ? 'QPQR-R:' : 'QPQR1:';
-    return '$prefix$body${tlv('63', crc)}';
+    final crc = QuickPayCrypto.hash256HexUtf8('${body}6300004').substring(0, 4);
+    return 'QPQR-R:$body${tlv('63', crc)}';
   }
 
   static const _base45Alphabet = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ \$%*+-./:';

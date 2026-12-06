@@ -1130,7 +1130,7 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
         onGenerateQr: _generateQrPayment,
         onScanCamera: () => _scanQrWithCamera(addressMode: false),
         onAcceptBroadcast: _acceptAndBroadcastQr,
-        onCopy: (v) => _copyText(v, 'QPQR payload copied'),
+        onCopy: (v) => _copyText(v, 'QPQR-R payload copied'),
       ),
       NetworkTabView(
         overviewInfo: _overviewInfo,
@@ -1568,7 +1568,7 @@ class _QrScannerPage extends StatelessWidget {
   Widget build(BuildContext context) {
     var popped = false;
     return Scaffold(
-      appBar: AppBar(title: Text(addressMode ? 'Scan QKH Address' : 'Scan QPQR Barcode')),
+      appBar: AppBar(title: Text(addressMode ? 'Scan QKH Address' : 'Scan QPQR-R Barcode')),
       body: MobileScanner(
         onDetect: (capture) {
           if (popped) return;
