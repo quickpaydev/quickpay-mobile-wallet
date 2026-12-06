@@ -175,11 +175,40 @@ class QuickPayCrypto {
     return chars.reversed.join();
   }
 
+  static Uint8List? base58Decode(String input) {
+    if (input.isEmpty) return null;
+    var leadingZeros = 0;
+    while (leadingZeros < input.length && input[leadingZeros] == '1') {
+      leadingZeros++;
+    }
+    var val = BigInt.zero;
+    final base = BigInt.from(58);
+    for (var i = 0; i < input.length; i++) {
+      final idx = _base58Alphabet.indexOf(input[i]);
+      if (idx < 0) return null;
+      val = val * base + BigInt.from(idx);
+    }
+    final bytes = <int>[];
+    while (val > BigInt.zero) {
+      bytes.add((val & BigInt.from(0xff)).toInt());
+      val >>= 8;
+    }
+    final out = Uint8List(leadingZeros + bytes.length);
+    for (var i = 0; i < bytes.length; i++) {
+      out[leadingZeros + i] = bytes[bytes.length - 1 - i];
+    }
+    return out;
+  }
+
   static bool isValidQkhAddress(String addr) {
     if (addr.length < 26 || addr.length > 64) return false;
     if (!addr.startsWith('Qh')) return false;
-    for (var i = 0; i < addr.length; i++) {
-      if (!_base58Alphabet.contains(addr[i])) return false;
+    final raw = base58Decode(addr.substring(2));
+    if (raw == null || raw.length != 24) return false;
+    final p20 = raw.sublist(0, 20);
+    final expected = hash256(p20);
+    for (var i = 0; i < 4; i++) {
+      if (raw[20 + i] != expected[i]) return false;
     }
     return true;
   }

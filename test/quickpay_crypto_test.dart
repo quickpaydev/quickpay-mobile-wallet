@@ -11,6 +11,8 @@ void main() {
     expect(pubA[0], 0x02);
     final addrA = QuickPayCrypto.deriveQkhAddress(pubA);
     expect(QuickPayCrypto.isValidQkhAddress(addrA), isTrue);
+    final tampered = '${addrA.substring(0, addrA.length - 1)}${addrA.endsWith('1') ? '2' : '1'}';
+    expect(QuickPayCrypto.isValidQkhAddress(tampered), isFalse);
 
     final privB = QuickPayCrypto.generatePrivateKey();
     final pubB = QuickPayCrypto.derivePublicKey(privB);
