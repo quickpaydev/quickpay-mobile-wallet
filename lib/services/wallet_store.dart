@@ -191,7 +191,7 @@ class WalletStore {
     accounts.clear();
     encrypted = false;
     locked = false;
-    _activePassphrase = null;
+    _activePassphrase = '';
     _saltHex = '';
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_storageKey);

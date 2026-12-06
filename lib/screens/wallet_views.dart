@@ -227,6 +227,7 @@ class HomeDashboardView extends StatelessWidget {
             cardColorMap: cardColorMap,
             selectedAccountIndex: selectedAccountIndex,
             balance: balance,
+            currencyUnit: currencyUnit,
             immatureBalance: immatureBalance,
             pendingDeltaUnits: pendingDeltaUnits,
             pendingFormatted: pendingFormatted,
@@ -324,7 +325,7 @@ class HomeDashboardView extends StatelessWidget {
               ),
             )
           else
-            ...txs.take(4).map((t) => _TxTileCard(tx: t, hideBalance: hideBalance, onTap: () => onInspectTx(t))),
+            ...txs.take(4).map((t) => _TxTileCard(tx: t, hideBalance: hideBalance, currencyUnit: currencyUnit, onTap: () => onInspectTx(t))),
         ],
       ),
     );
@@ -336,6 +337,7 @@ class _SwipeableBalanceCard extends StatefulWidget {
   final Map<String, int> cardColorMap;
   final int selectedAccountIndex;
   final String balance;
+  final String currencyUnit;
   final String immatureBalance;
   final BigInt pendingDeltaUnits;
   final String pendingFormatted;
@@ -351,6 +353,7 @@ class _SwipeableBalanceCard extends StatefulWidget {
     required this.cardColorMap,
     required this.selectedAccountIndex,
     required this.balance,
+    this.currencyUnit = 'QP',
     required this.immatureBalance,
     required this.pendingDeltaUnits,
     required this.pendingFormatted,
@@ -432,7 +435,7 @@ class _SwipeableBalanceCardState extends State<_SwipeableBalanceCard> {
                 Row(
                   children: [
                     Text(
-                      acc?.label.isNotEmpty == true ? 'Active $currencyUnit Balance • ${acc!.label}' : 'Active $currencyUnit Balance',
+                      acc?.label.isNotEmpty == true ? 'Active ${widget.currencyUnit} Balance • ${acc!.label}' : 'Active ${widget.currencyUnit} Balance',
                       style: const TextStyle(color: Colors.white70, fontSize: 13, fontWeight: FontWeight.w500),
                     ),
                     const Spacer(),
@@ -452,6 +455,7 @@ class _SwipeableBalanceCardState extends State<_SwipeableBalanceCard> {
                 _SpeedometerBalanceText(
                   balance: isActive ? widget.balance : '0.00000000',
                   hideBalance: widget.hideBalance,
+                  currencyUnit: widget.currencyUnit,
                 ),
                 if (isActive && hasExtras) ...[
                   const SizedBox(height: 8),
@@ -466,7 +470,7 @@ class _SwipeableBalanceCardState extends State<_SwipeableBalanceCard> {
                         ),
                       if (widget.hasImmature)
                         _BalancePill(
-                          label: widget.hideBalance ? 'Immature: ••••' : 'Immature: ${widget.immatureBalance} $currencyUnit',
+                          label: widget.hideBalance ? 'Immature: ••••' : 'Immature: ${widget.immatureBalance} ${widget.currencyUnit}',
                           color: const Color(0xFFA855F7),
                         ),
                     ],
@@ -763,10 +767,12 @@ Future<void> _showPayMeQrDialog(
 class _SpeedometerBalanceText extends StatefulWidget {
   final String balance;
   final bool hideBalance;
+  final String currencyUnit;
 
   const _SpeedometerBalanceText({
     required this.balance,
     required this.hideBalance,
+    this.currencyUnit = 'QP',
   });
 
   @override
@@ -817,9 +823,9 @@ class _SpeedometerBalanceTextState extends State<_SpeedometerBalanceText>
   @override
   Widget build(BuildContext context) {
     if (widget.hideBalance) {
-      return const Text(
-        '•••••••• $currencyUnit',
-        style: TextStyle(
+      return Text(
+        '•••••••• ${widget.currencyUnit}',
+        style: const TextStyle(
           color: Colors.white,
           fontSize: 28,
           fontWeight: FontWeight.bold,
@@ -832,7 +838,7 @@ class _SpeedometerBalanceTextState extends State<_SpeedometerBalanceText>
       builder: (_, __) {
         final units = _ctrl.isAnimating ? _currentAnimatedUnits() : _toUnits;
         return Text(
-          '${P2PTxQKH.formatUnits(units)} $currencyUnit',
+          '${P2PTxQKH.formatUnits(units)} ${widget.currencyUnit}',
           style: const TextStyle(
             color: Colors.white,
             fontSize: 28,
@@ -925,9 +931,10 @@ class _ServiceTile extends StatelessWidget {
 class _TxTileCard extends StatelessWidget {
   final Map<String, dynamic> tx;
   final bool hideBalance;
+  final String currencyUnit;
   final VoidCallback onTap;
 
-  const _TxTileCard({required this.tx, required this.hideBalance, required this.onTap});
+  const _TxTileCard({required this.tx, required this.hideBalance, this.currencyUnit = 'QP', required this.onTap});
 
   @override
   Widget build(BuildContext context) {
@@ -1478,6 +1485,7 @@ class QrPayTabView extends StatefulWidget {
   final TextEditingController qrAmtCtrl;
   final TextEditingController qrInputCtrl;
   final String balance;
+  final String currencyUnit;
   final bool deductFeeFromAmount;
   final ValueChanged<bool> onToggleDeductFee;
   final String generatedQrPayload;
@@ -1492,6 +1500,7 @@ class QrPayTabView extends StatefulWidget {
     required this.qrAmtCtrl,
     required this.qrInputCtrl,
     required this.balance,
+    this.currencyUnit = 'QP',
     required this.deductFeeFromAmount,
     required this.onToggleDeductFee,
     required this.generatedQrPayload,

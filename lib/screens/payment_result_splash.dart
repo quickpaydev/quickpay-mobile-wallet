@@ -158,7 +158,7 @@ class _PaymentResultSplashState extends State<PaymentResultSplash>
                             height: 190,
                             width: 240,
                             child: widget.success
-                                ? _SuccessCoinLaunch(progress: t)
+                                ? _SuccessCoinLaunch(progress: t, currencyUnit: widget.currencyUnit)
                                 : _FailedBrokenCoin(progress: t),
                           ),
                           const SizedBox(height: 8),
@@ -292,7 +292,8 @@ class _DetailLine extends StatelessWidget {
 
 class _SuccessCoinLaunch extends StatelessWidget {
   final double progress;
-  const _SuccessCoinLaunch({required this.progress});
+  final String currencyUnit;
+  const _SuccessCoinLaunch({required this.progress, this.currencyUnit = 'QP'});
 
   @override
   Widget build(BuildContext context) {
@@ -336,10 +337,10 @@ class _SuccessCoinLaunch extends StatelessWidget {
               scale: pop * (1.0 - launchT * 0.25),
               child: Opacity(
                 opacity: coinOpacity,
-                child: const SizedBox(
+                child: SizedBox(
                   width: 84,
                   height: 84,
-                  child: CustomPaint(painter: _QuickPayCoinPainter()),
+                  child: CustomPaint(painter: _QuickPayCoinPainter(currencyUnit: currencyUnit)),
                 ),
               ),
             ),
@@ -377,7 +378,8 @@ class _FailedBrokenCoin extends StatelessWidget {
 }
 
 class _QuickPayCoinPainter extends CustomPainter {
-  const _QuickPayCoinPainter();
+  final String currencyUnit;
+  const _QuickPayCoinPainter({this.currencyUnit = 'QP'});
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -409,9 +411,9 @@ class _QuickPayCoinPainter extends CustomPainter {
     );
 
     final tp = TextPainter(
-      text: const TextSpan(
-        text: widget.currencyUnit,
-        style: TextStyle(
+      text: TextSpan(
+        text: currencyUnit,
+        style: const TextStyle(
           color: Colors.white,
           fontSize: 22,
           fontWeight: FontWeight.w800,

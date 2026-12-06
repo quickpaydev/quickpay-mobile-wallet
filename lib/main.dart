@@ -131,6 +131,7 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
   int _nonce = 0;
   int _chainHeight = 0;
   String _networkName = 'testnet';
+  String _selectedNetwork = 'testnet';
   int _peerCount = 0;
   String _dataSource = 'explorer';
   Map<String, dynamic> _overviewInfo = {};
@@ -180,6 +181,11 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
 
   Future<void> _init() async {
     final prefs = await SharedPreferences.getInstance();
+    final savedNet = prefs.getString('qp_network');
+    if (savedNet == 'mainnet' || savedNet == 'testnet') {
+      _selectedNetwork = savedNet!;
+      _networkName = savedNet;
+    }
     final savedRpc = prefs.getString('rpc_url');
     final savedToken = prefs.getString('rpc_token');
     final savedExplorer = prefs.getString('explorer_url');
@@ -705,8 +711,12 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
     );
   }
 
-  String get _versionTag => _overviewInfo['version_tag']?.toString() ?? '01';
-  int get _p2pPort => (_overviewInfo['p2p_port'] as num?)?.toInt() ?? 11151;
+  String get _versionTag {
+    final live = _overviewInfo['version_tag']?.toString();
+    if (live != null && live.isNotEmpty) return live;
+    return _selectedNetwork == 'mainnet' ? '00' : '01';
+  }
+  int get _p2pPort => (_overviewInfo['p2p_port'] as num?)?.toInt() ?? (_selectedNetwork == 'mainnet' ? 18400 : 11151);
 
   (String, String) _resolveFeeInclusiveAmount(String rawAmt, String rawFee) {
     final enteredUnits = P2PTxQKH.parseUnits(P2PTxQKH.formatFixed8(rawAmt));
@@ -1134,7 +1144,7 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
       _balance = '0.00000000';
       _immature = '0.00000000';
       _nonce = 0;
-      _txHistory = [];
+      _txs = [];
       _generatedQrPayload = '';
       _sendFeeCtrl.text = '0.00520000';
     });
@@ -1196,6 +1206,7 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
         qrAmtCtrl: _qrAmtCtrl,
         qrInputCtrl: _qrInputCtrl,
         balance: _balance,
+        currencyUnit: _unit,
         deductFeeFromAmount: _deductFeeFromAmount,
         onToggleDeductFee: (v) => setState(() => _deductFeeFromAmount = v),
         generatedQrPayload: _generatedQrPayload,
@@ -1557,6 +1568,40 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              SegmentedButton<String>(
+                segments: const [
+                  ButtonSegment(value: 'testnet', label: Text('Testnet (QP / QPu)')),
+                  ButtonSegment(value: 'mainnet', label: Text('Mainnet (QPC / QPCu)')),
+                ],
+                selected: {_selectedNetwork},
+                onSelectionChanged: (sel) async {
+                  final nextNet = sel.first;
+                  if (nextNet == _selectedNetwork) return;
+                  final prefs = await SharedPreferences.getInstance();
+                  await prefs.setString('qp_network', nextNet);
+                  setState(() {
+                    _selectedNetwork = nextNet;
+                    _networkName = nextNet;
+                    _overviewInfo = {};
+                    _mempoolInfo = {};
+                    _txs = [];
+                    _balance = '0.00000000';
+                    _immature = '0.00000000';
+                    _nonce = 0;
+                    _chainHeight = 0;
+                    _peerCount = 0;
+                    if (nextNet == 'mainnet' && _rpcUrlCtrl.text.contains(':11152')) {
+                      _rpcUrlCtrl.text = 'http://127.0.0.1:18401/';
+                    } else if (nextNet == 'testnet' && _rpcUrlCtrl.text.contains(':18401')) {
+                      _rpcUrlCtrl.text = 'http://s4.natbox.io:11152/';
+                    }
+                    _rpc.rpcUrl = _rpcUrlCtrl.text.trim();
+                  });
+                  await prefs.setString('rpc_url', _rpc.rpcUrl);
+                  await _refreshBalance();
+                },
+              ),
+              const SizedBox(height: 12),
               TextField(
                 controller: _rpcUrlCtrl,
                 decoration: InputDecoration(
