@@ -253,7 +253,7 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
     }
   }
 
-  String get _unit => _versionTag == '00' ? 'QPC' : 'QP';
+  String get _unit => _selectedNetwork == 'mainnet' ? 'QPC' : 'QP';
 
   WalletAccount? get _activeAccount {
     if (_store.accounts.isEmpty) return null;
@@ -308,12 +308,16 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
       if (overview != null && overview!.isNotEmpty) {
         final info = Map<String, dynamic>.from(overview!['info'] as Map? ?? {});
         final mempool = Map<String, dynamic>.from(overview!['mempool'] as Map? ?? {});
-        _overviewInfo = info;
-        _mempoolInfo = mempool;
-        _chainHeight = (info['height'] as num?)?.toInt() ?? _chainHeight;
-        _networkName = info['network']?.toString() ?? _networkName;
-        _peerCount = (info['peer_count'] as num?)?.toInt() ?? _peerCount;
-        _dataSource = overview!['source']?.toString() ?? _dataSource;
+        final expectedTag = _selectedNetwork == 'mainnet' ? '00' : '01';
+        final liveTag = info['version_tag']?.toString() ?? '';
+        if (liveTag.isEmpty || liveTag == expectedTag) {
+          _overviewInfo = info;
+          _mempoolInfo = mempool;
+          _chainHeight = (info['height'] as num?)?.toInt() ?? _chainHeight;
+          _networkName = info['network']?.toString() ?? _networkName;
+          _peerCount = (info['peer_count'] as num?)?.toInt() ?? _peerCount;
+          _dataSource = overview!['source']?.toString() ?? _dataSource;
+        }
       }
 
       if (addrData != null && addrData!.isNotEmpty) {
@@ -1590,14 +1594,26 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
                     _nonce = 0;
                     _chainHeight = 0;
                     _peerCount = 0;
-                    if (nextNet == 'mainnet' && _rpcUrlCtrl.text.contains(':11152')) {
-                      _rpcUrlCtrl.text = 'http://127.0.0.1:18401/';
-                    } else if (nextNet == 'testnet' && _rpcUrlCtrl.text.contains(':18401')) {
-                      _rpcUrlCtrl.text = 'http://s4.natbox.io:11152/';
+                    if (nextNet == 'mainnet') {
+                      if (_rpcUrlCtrl.text.contains(':11152')) {
+                        _rpcUrlCtrl.text = 'http://127.0.0.1:18401/';
+                      }
+                      if (_explorerUrlCtrl.text.contains('11154')) {
+                        _explorerUrlCtrl.text = '';
+                      }
+                    } else if (nextNet == 'testnet') {
+                      if (_rpcUrlCtrl.text.contains(':18401')) {
+                        _rpcUrlCtrl.text = 'http://s4.natbox.io:11152/';
+                      }
+                      if (_explorerUrlCtrl.text.trim().isEmpty) {
+                        _explorerUrlCtrl.text = 'http://s4.natbox.io:11154';
+                      }
                     }
                     _rpc.rpcUrl = _rpcUrlCtrl.text.trim();
+                    _rpc.explorerUrl = _explorerUrlCtrl.text.trim();
                   });
                   await prefs.setString('rpc_url', _rpc.rpcUrl);
+                  await prefs.setString('explorer_url', _rpc.explorerUrl);
                   await _refreshBalance();
                 },
               ),
