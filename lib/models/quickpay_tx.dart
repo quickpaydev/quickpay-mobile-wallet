@@ -176,11 +176,20 @@ class P2PTxQKH {
   }
 
   String toQrPayload() {
+    final usePqQr = QuickPayCrypto.isPqPubkeyHex(pubkey) ||
+        sig.length > 999 ||
+        pubkey.length > 999 ||
+        from.length > 999 ||
+        to.length > 999 ||
+        script.length > 999;
+    final lenDigits = usePqQr ? 5 : 3;
+    final maxVal = usePqQr ? 99999 : 999;
+
     String tlv(String tag, String val) {
-      if (val.length > 999) {
-        throw ArgumentError('TLV field exceeds 999 bytes for tag $tag');
+      if (val.length > maxVal) {
+        throw ArgumentError('TLV field exceeds $maxVal bytes for tag $tag');
       }
-      return '$tag${val.length.toString().padLeft(3, '0')}$val';
+      return '$tag${val.length.toString().padLeft(lenDigits, '0')}$val';
     }
 
     final body = tlv('00', '01') +
@@ -192,41 +201,52 @@ class P2PTxQKH {
         tlv('06', script) +
         tlv('07', sig) +
         tlv('08', to);
-    final crc = QuickPayCrypto.hash256HexUtf8('${body}63004').substring(0, 4);
-    return 'QPQR1:$body${tlv('63', crc)}';
+    final crcTagStub = usePqQr ? '6300004' : '63004';
+    final crc = QuickPayCrypto.hash256HexUtf8('$body$crcTagStub').substring(0, 4);
+    final prefix = usePqQr ? 'QPQR-R:' : 'QPQR1:';
+    return '$prefix$body${tlv('63', crc)}';
   }
 
   static P2PTxQKH fromQrPayload(String qrPayload) {
     final raw = qrPayload.trim();
-    if (!raw.startsWith('QPQR1:') || raw.length <= 6) {
+    var isPqQr = false;
+    late final String body;
+    if (raw.startsWith('QPQR-R:') && raw.length > 7) {
+      isPqQr = true;
+      body = raw.substring(7);
+    } else if (raw.startsWith('QPQR1:') && raw.length > 6) {
+      body = raw.substring(6);
+    } else {
       throw const FormatException('Invalid QuickPay QR payload prefix');
     }
-    final body = raw.substring(6);
+    final lenDigits = isPqQr ? 5 : 3;
+    final hdrLen = 2 + lenDigits;
     final fields = <String, String>{};
     var pos = 0;
     var crcPos = -1;
     while (pos < body.length) {
-      if (pos + 5 > body.length) throw const FormatException('Truncated TLV');
+      if (pos + hdrLen > body.length) throw const FormatException('Truncated TLV');
       final tag = body.substring(pos, pos + 2);
-      final lenStr = body.substring(pos + 2, pos + 5);
+      final lenStr = body.substring(pos + 2, pos + hdrLen);
       final len = int.parse(lenStr);
-      if (pos + 5 + len > body.length) throw const FormatException('TLV out of bounds');
+      if (pos + hdrLen + len > body.length) throw const FormatException('TLV out of bounds');
       if (fields.containsKey(tag)) throw FormatException('Duplicate TLV tag: $tag');
       if (tag == '63') crcPos = pos;
-      fields[tag] = body.substring(pos + 5, pos + 5 + len);
-      pos += 5 + len;
+      fields[tag] = body.substring(pos + hdrLen, pos + hdrLen + len);
+      pos += hdrLen + len;
     }
     for (final req in ['00', '01', '02', '03', '04', '05', '06', '07', '08', '63']) {
       if (!fields.containsKey(req)) throw FormatException('Missing tag: $req');
     }
-    if (fields['00'] != '01') throw const FormatException('Unsupported QPQR1 version');
-    if (crcPos < 0 || crcPos + 9 != body.length) {
+    if (fields['00'] != '01') throw const FormatException('Unsupported QPQR version');
+    if (crcPos < 0 || crcPos + hdrLen + 4 != body.length) {
       throw const FormatException('Tag 63 must be final 4-byte field');
     }
+    final crcTagStub = isPqQr ? '6300004' : '63004';
     final expectedCrc =
-        QuickPayCrypto.hash256HexUtf8('${body.substring(0, crcPos)}63004').substring(0, 4);
+        QuickPayCrypto.hash256HexUtf8('${body.substring(0, crcPos)}$crcTagStub').substring(0, 4);
     if (fields['63'] != expectedCrc) {
-      throw const FormatException('QPQR1 checksum mismatch');
+      throw const FormatException('QPQR checksum mismatch');
     }
     return P2PTxQKH(
       from: fields['03']!,

@@ -788,7 +788,8 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
       if (!QuickPayCrypto.isValidQkhAddress(toAddr)) {
         throw const FormatException('Invalid recipient QKH address');
       }
-      final estFee = await _rpc.estimateFee(blocks: 1, weight: 380);
+      final isPq = QuickPayCrypto.isPqPubkeyHex(acc.pubkeyHex);
+      final estFee = await _rpc.estimateFee(blocks: 1, weight: isPq ? 9800 : 380);
       final (amt, fee) = _resolveFeeInclusiveAmount(_qrAmtCtrl.text, estFee);
       final addrInfo = await _rpc.getAddressInfo(acc.address, page: 1, limit: 1);
       final nextNonce = (addrInfo['nonce'] as num?)?.toInt() ?? _nonce;
@@ -1575,7 +1576,7 @@ class _QrScannerPage extends StatelessWidget {
             final val = b.rawValue ?? '';
             final match = addressMode
                 ? QuickPayCrypto.isValidQkhAddress(val.trim())
-                : val.startsWith('QPQR1:');
+                : (val.startsWith('QPQR1:') || val.startsWith('QPQR-R:'));
             if (match) {
               popped = true;
               Navigator.pop(context, val.trim());

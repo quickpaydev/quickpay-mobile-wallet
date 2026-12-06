@@ -85,5 +85,10 @@ void main() {
     qrTx.sign(privPq);
     qrTx.counterSignRecipient(privBob, QuickPayCrypto.bytesToHex(pubBob));
     expect(qrTx.verifySignature(), isTrue);
+
+    final pqQrPayload = qrTx.toQrPayload();
+    expect(pqQrPayload.startsWith('QPQR-R:'), isTrue);
+    final pqQrParsed = P2PTxQKH.fromQrPayload(pqQrPayload);
+    expect(pqQrParsed.verifySignature(), isTrue);
   });
 }
