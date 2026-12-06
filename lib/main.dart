@@ -29,7 +29,33 @@ class QuickPayApp extends StatefulWidget {
 }
 
 class _QuickPayAppState extends State<QuickPayApp> {
-  bool _darkMode = true;
+  final ValueNotifier<bool> _darkMode = ValueNotifier<bool>(true);
+
+  @override
+  void initState() {
+    super.initState();
+    _loadTheme();
+  }
+
+  Future<void> _loadTheme() async {
+    final prefs = await SharedPreferences.getInstance();
+    final saved = prefs.getBool('dark_mode');
+    if (saved != null && mounted) {
+      _darkMode.value = saved;
+    }
+  }
+
+  Future<void> _setDarkMode(bool v) async {
+    _darkMode.value = v;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('dark_mode', v);
+  }
+
+  @override
+  void dispose() {
+    _darkMode.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -41,23 +67,26 @@ class _QuickPayAppState extends State<QuickPayApp> {
       seedColor: const Color(0xFF38BDF8),
       brightness: Brightness.dark,
     );
-    return MaterialApp(
-      title: 'QuickPay Wallet',
-      debugShowCheckedModeBanner: false,
-      scrollBehavior: const MaterialScrollBehavior().copyWith(
-        dragDevices: {
-          PointerDeviceKind.touch,
-          PointerDeviceKind.mouse,
-          PointerDeviceKind.trackpad,
-        },
-      ),
-      themeMode: _darkMode ? ThemeMode.dark : ThemeMode.light,
-      theme: ThemeData(colorScheme: lightScheme, useMaterial3: true),
-      darkTheme: ThemeData(colorScheme: darkScheme, useMaterial3: true),
-      home: SplashGateScreen(
-        homeBuilder: () => WalletHomeScreen(
-          darkMode: _darkMode,
-          onToggleDark: (v) => setState(() => _darkMode = v),
+    return ValueListenableBuilder<bool>(
+      valueListenable: _darkMode,
+      builder: (_, isDark, __) => MaterialApp(
+        title: 'QuickPay Wallet',
+        debugShowCheckedModeBanner: false,
+        scrollBehavior: const MaterialScrollBehavior().copyWith(
+          dragDevices: {
+            PointerDeviceKind.touch,
+            PointerDeviceKind.mouse,
+            PointerDeviceKind.trackpad,
+          },
+        ),
+        themeMode: isDark ? ThemeMode.dark : ThemeMode.light,
+        theme: ThemeData(colorScheme: lightScheme, useMaterial3: true),
+        darkTheme: ThemeData(colorScheme: darkScheme, useMaterial3: true),
+        home: SplashGateScreen(
+          homeBuilder: () => WalletHomeScreen(
+            darkMode: _darkMode,
+            onToggleDark: _setDarkMode,
+          ),
         ),
       ),
     );
@@ -65,7 +94,7 @@ class _QuickPayAppState extends State<QuickPayApp> {
 }
 
 class WalletHomeScreen extends StatefulWidget {
-  final bool darkMode;
+  final ValueNotifier<bool> darkMode;
   final ValueChanged<bool> onToggleDark;
 
   const WalletHomeScreen({
@@ -1367,23 +1396,26 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
           ),
           child: Column(
             children: [
-              SwitchListTile(
-                secondary: CircleAvatar(
-                  radius: 18,
-                  backgroundColor: const Color(0xFF6366F1).withOpacity(0.16),
-                  child: Icon(
-                    widget.darkMode ? Icons.dark_mode_rounded : Icons.light_mode_rounded,
-                    color: const Color(0xFF818CF8),
-                    size: 18,
+              ValueListenableBuilder<bool>(
+                valueListenable: widget.darkMode,
+                builder: (_, isDark, __) => SwitchListTile(
+                  secondary: CircleAvatar(
+                    radius: 18,
+                    backgroundColor: const Color(0xFF6366F1).withOpacity(0.16),
+                    child: Icon(
+                      isDark ? Icons.dark_mode_rounded : Icons.light_mode_rounded,
+                      color: const Color(0xFF818CF8),
+                      size: 18,
+                    ),
                   ),
+                  title: const Text('Dark Mode', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14)),
+                  subtitle: Text(
+                    isDark ? 'Deep OLED night theme' : 'Clean daylight theme',
+                    style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+                  ),
+                  value: isDark,
+                  onChanged: widget.onToggleDark,
                 ),
-                title: const Text('Dark Mode', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14)),
-                subtitle: Text(
-                  widget.darkMode ? 'Deep OLED night theme' : 'Clean daylight theme',
-                  style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
-                ),
-                value: widget.darkMode,
-                onChanged: widget.onToggleDark,
               ),
               const Divider(height: 1),
               ListTile(
