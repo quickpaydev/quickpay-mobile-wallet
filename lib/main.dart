@@ -123,6 +123,7 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
   bool _isOnline = false;
   bool _hideBalance = false;
   bool _sendingTx = false;
+  bool _switchingNetwork = false;
   bool _deductFeeFromAmount = true;
 
   String _balance = '0.00000000';
@@ -1259,31 +1260,85 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
           ),
         ],
       ),
-      body: PageView.builder(
-        controller: _mainPageCtrl,
-        physics: const BouncingScrollPhysics(),
-        itemCount: pages.length,
-        onPageChanged: (i) {
-          if (_tabIndex != i) setState(() => _tabIndex = i);
-        },
-        itemBuilder: (_, i) => AnimatedBuilder(
-          animation: _mainPageCtrl,
-          builder: (ctx, child) {
-            var delta = 0.0;
-            if (_mainPageCtrl.hasClients && _mainPageCtrl.position.haveDimensions) {
-              final page = _mainPageCtrl.page ?? _tabIndex.toDouble();
-              delta = (page - i).abs().clamp(0.0, 1.0);
-            }
-            final eased = Curves.easeOutCubic.transform(delta);
-            final opacity = (1.0 - eased * 0.50).clamp(0.40, 1.0);
-            final scale = 1.0 - eased * 0.025;
-            return Transform.scale(
-              scale: scale,
-              child: Opacity(opacity: opacity, child: child),
-            );
-          },
-          child: pages[i],
-        ),
+      body: Stack(
+        children: [
+          PageView.builder(
+            controller: _mainPageCtrl,
+            physics: const BouncingScrollPhysics(),
+            itemCount: pages.length,
+            onPageChanged: (i) {
+              if (_tabIndex != i) setState(() => _tabIndex = i);
+            },
+            itemBuilder: (_, i) => AnimatedBuilder(
+              animation: _mainPageCtrl,
+              builder: (ctx, child) {
+                var delta = 0.0;
+                if (_mainPageCtrl.hasClients && _mainPageCtrl.position.haveDimensions) {
+                  final page = _mainPageCtrl.page ?? _tabIndex.toDouble();
+                  delta = (page - i).abs().clamp(0.0, 1.0);
+                }
+                final eased = Curves.easeOutCubic.transform(delta);
+                final opacity = (1.0 - eased * 0.50).clamp(0.40, 1.0);
+                final scale = 1.0 - eased * 0.025;
+                return Transform.scale(
+                  scale: scale,
+                  child: Opacity(opacity: opacity, child: child),
+                );
+              },
+              child: pages[i],
+            ),
+          ),
+          IgnorePointer(
+            ignoring: !_switchingNetwork,
+            child: AnimatedOpacity(
+              opacity: _switchingNetwork ? 1.0 : 0.0,
+              duration: const Duration(milliseconds: 260),
+              curve: Curves.easeOutCubic,
+              child: Container(
+                color: Colors.black.withValues(alpha: 0.62),
+                alignment: Alignment.center,
+                child: AnimatedScale(
+                  scale: _switchingNetwork ? 1.0 : 0.92,
+                  duration: const Duration(milliseconds: 260),
+                  curve: Curves.easeOutCubic,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 22),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF0F172A),
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(color: const Color(0xFF38BDF8).withValues(alpha: 0.45)),
+                      boxShadow: [
+                        BoxShadow(
+                          color: const Color(0xFF0EA5E9).withValues(alpha: 0.25),
+                          blurRadius: 24,
+                        ),
+                      ],
+                    ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const SizedBox(
+                          width: 34,
+                          height: 34,
+                          child: CircularProgressIndicator(strokeWidth: 3),
+                        ),
+                        const SizedBox(height: 14),
+                        Text(
+                          'Switching to ${_selectedNetwork == 'mainnet' ? 'Mainnet' : 'Testnet'}...',
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 15,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
       ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _tabIndex,
@@ -1574,8 +1629,8 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
             children: [
               SegmentedButton<String>(
                 segments: const [
-                  ButtonSegment(value: 'testnet', label: Text('Testnet (QP / QPu)')),
-                  ButtonSegment(value: 'mainnet', label: Text('Mainnet (QPC / QPCu)')),
+                  ButtonSegment(value: 'testnet', label: Text('Testnet')),
+                  ButtonSegment(value: 'mainnet', label: Text('Mainnet')),
                 ],
                 selected: {_selectedNetwork},
                 onSelectionChanged: (sel) async {
@@ -1584,6 +1639,7 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
                   final prefs = await SharedPreferences.getInstance();
                   await prefs.setString('qp_network', nextNet);
                   setState(() {
+                    _switchingNetwork = true;
                     _selectedNetwork = nextNet;
                     _networkName = nextNet;
                     _overviewInfo = {};
@@ -1611,10 +1667,24 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
                     }
                     _rpc.rpcUrl = _rpcUrlCtrl.text.trim();
                     _rpc.explorerUrl = _explorerUrlCtrl.text.trim();
+                    _tabIndex = 0;
                   });
                   await prefs.setString('rpc_url', _rpc.rpcUrl);
                   await prefs.setString('explorer_url', _rpc.explorerUrl);
-                  await _refreshBalance();
+                  if (_mainPageCtrl.hasClients) {
+                    _mainPageCtrl.animateToPage(
+                      0,
+                      duration: const Duration(milliseconds: 520),
+                      curve: Curves.easeOutCubic,
+                    );
+                  }
+                  await Future.wait([
+                    Future<void>.delayed(const Duration(milliseconds: 550)),
+                    _refreshBalance(),
+                  ]);
+                  if (mounted) {
+                    setState(() => _switchingNetwork = false);
+                  }
                 },
               ),
               const SizedBox(height: 12),
