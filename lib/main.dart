@@ -1071,6 +1071,72 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
     }
   }
 
+  Future<void> _confirmAndPurgeWallet() async {
+    var doubleChecked = false;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlgState) => AlertDialog(
+          title: const Row(
+            children: [
+              Icon(Icons.warning_amber_rounded, color: Color(0xFFEF4444)),
+              SizedBox(width: 8),
+              Text('Purge Wallet?'),
+            ],
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'This will permanently erase ALL private keys, addresses, and encryption settings stored on this device, and generate a fresh 0x03 Quantum-Resistant wallet.\n\n'
+                'Make sure you have double-checked your balances and backed up every private key before continuing.',
+                style: TextStyle(fontSize: 13),
+              ),
+              const SizedBox(height: 12),
+              CheckboxListTile(
+                value: doubleChecked,
+                contentPadding: EdgeInsets.zero,
+                controlAffinity: ListTileControlAffinity.leading,
+                title: const Text(
+                  'I have double-checked everything and backed up my private keys',
+                  style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                ),
+                onChanged: (v) => setDlgState(() => doubleChecked = v ?? false),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              style: FilledButton.styleFrom(backgroundColor: const Color(0xFFDC2626)),
+              onPressed: doubleChecked ? () => Navigator.pop(ctx, true) : null,
+              child: const Text('Purge Wallet'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (confirmed != true) return;
+    await _store.purgeWallet();
+    _cardColorMap.clear();
+    await _ensureCardColorsForAccounts();
+    setState(() {
+      _selectedAccountIndex = 0;
+      _balance = '0.00000000';
+      _immature = '0.00000000';
+      _nonce = 0;
+      _txHistory = [];
+      _generatedQrPayload = '';
+      _sendFeeCtrl.text = '0.00520000';
+    });
+    await _refreshBalance();
+    _showSnack('Wallet purged. Fresh 0x03 quantum-resistant address created.');
+  }
+
   void _inspectTx(Map<String, dynamic> tx) {
     showTransactionDetailsSheet(
       context,
@@ -1323,27 +1389,18 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
                       foregroundColor: Colors.white,
                       side: BorderSide(color: Colors.white.withOpacity(0.45)),
                     ),
-                    icon: const Icon(Icons.shield_moon_outlined, size: 16),
-                    label: const Text('New Quantum Addr'),
-                    onPressed: () async {
-                      if (!await _ensureUnlocked()) return;
-                      _store.createNewAccount(
-                        label: 'PQ-Wallet ${_store.accounts.length + 1}',
-                        quantumPq: true,
-                      );
-                      await _store.save();
-                      await _ensureCardColorsForAccounts();
-                      await _selectAccount(_store.accounts.length - 1);
-                    },
-                  ),
-                  OutlinedButton.icon(
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: Colors.white,
-                      side: BorderSide(color: Colors.white.withOpacity(0.45)),
-                    ),
                     icon: const Icon(Icons.key, size: 16),
                     label: const Text('Import Key'),
                     onPressed: _importPrivateKeyDialog,
+                  ),
+                  OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: const Color(0xFFFCA5A5),
+                      side: BorderSide(color: const Color(0xFFEF4444).withOpacity(0.7)),
+                    ),
+                    icon: const Icon(Icons.delete_forever_rounded, size: 16),
+                    label: const Text('Purge Wallet'),
+                    onPressed: _confirmAndPurgeWallet,
                   ),
                 ],
               ),

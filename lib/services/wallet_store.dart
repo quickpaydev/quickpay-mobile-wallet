@@ -145,7 +145,7 @@ class WalletStore {
     }
   }
 
-  WalletAccount createNewAccount({String label = '', bool quantumPq = false}) {
+  WalletAccount createNewAccount({String label = '', bool quantumPq = true}) {
     final priv = QuickPayCrypto.generatePrivateKey();
     final pub = quantumPq
         ? QuickPayCrypto.derivePqPublicKey(priv)
@@ -166,12 +166,14 @@ class WalletStore {
     accounts[index].label = newLabel.trim();
   }
 
-  WalletAccount importPrivateKey(String privHex, {String label = ''}) {
+  WalletAccount importPrivateKey(String privHex, {String label = '', bool quantumPq = true}) {
     final priv = QuickPayCrypto.hexToBytes(privHex);
     if (priv.length != 32 || priv.every((b) => b == 0)) {
       throw const FormatException('Private key must be 32 non-zero bytes (64 hex chars)');
     }
-    final pub = QuickPayCrypto.derivePublicKey(priv);
+    final pub = quantumPq
+        ? QuickPayCrypto.derivePqPublicKey(priv)
+        : QuickPayCrypto.derivePublicKey(priv);
     final addr = QuickPayCrypto.deriveQkhAddress(pub);
     final existing = accounts.where((a) => a.address == addr).toList();
     if (existing.isNotEmpty) return existing.first;
@@ -183,6 +185,19 @@ class WalletStore {
     );
     accounts.add(acc);
     return acc;
+  }
+
+  Future<void> purgeWallet() async {
+    accounts.clear();
+    encrypted = false;
+    locked = false;
+    _activePassphrase = null;
+    _saltHex = '';
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_storageKey);
+    await prefs.remove('qp_card_colors');
+    createNewAccount(label: 'QP-User', quantumPq: true);
+    await save();
   }
 
   Future<void> encryptAndLock(String passphrase) async {
