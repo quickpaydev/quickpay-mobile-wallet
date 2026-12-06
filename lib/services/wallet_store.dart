@@ -17,6 +17,19 @@ class WalletAccount {
     required this.privkeyHex,
   });
 
+  String addressForNetwork(String network) {
+    final prefixByte = QuickPayCrypto.addressPrefixByteForNetwork(network);
+    if (pubkeyHex.isNotEmpty) {
+      try {
+        return QuickPayCrypto.deriveQkhAddress(
+          QuickPayCrypto.hexToBytes(pubkeyHex),
+          prefixByte: prefixByte,
+        );
+      } catch (_) {}
+    }
+    return address;
+  }
+
   Map<String, dynamic> toJson() => {
         'label': label,
         'address': address,
@@ -235,15 +248,77 @@ class WalletStore {
     final root = jsonDecode(raw) as Map<String, dynamic>;
     final dec = _decryptRoot(root, passphrase);
     return dec.firstWhere(
-      (a) => a.address == address,
+      (a) =>
+          a.address == address ||
+          a.addressForNetwork('mainnet') == address ||
+          a.addressForNetwork('testnet') == address,
       orElse: () => throw StateError('Address not found in encrypted wallet'),
     );
   }
 
-  static List<Uint8List> _deriveKeys(String passphrase, Uint8List salt) {
+  static const String _usedLeavesKey = 'qp_used_pq_leaves';
+
+  Future<Set<int>> usedLeavesFor(String pubkeyHex) async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(_usedLeavesKey);
+    if (raw == null || raw.isEmpty) return <int>{};
+    try {
+      final map = jsonDecode(raw) as Map<String, dynamic>;
+      final list = map[pubkeyHex] as List?;
+      if (list == null) return <int>{};
+      return list.map((e) => (e as num).toInt()).toSet();
+    } catch (_) {
+      return <int>{};
+    }
+  }
+
+  Future<void> recordUsedLeaf(String pubkeyHex, int leafIdx) async {
+    final normalized = leafIdx % QuickPayCrypto.pqLeafCount;
+    final prefs = await SharedPreferences.getInstance();
+    Map<String, dynamic> map = {};
+    final raw = prefs.getString(_usedLeavesKey);
+    if (raw != null && raw.isNotEmpty) {
+      try {
+        map = Map<String, dynamic>.from(jsonDecode(raw) as Map);
+      } catch (_) {}
+    }
+    final cur = ((map[pubkeyHex] as List?) ?? const []).map((e) => (e as num).toInt()).toSet();
+    cur.add(normalized);
+    map[pubkeyHex] = cur.toList()..sort();
+    await prefs.setString(_usedLeavesKey, jsonEncode(map));
+  }
+
+  Future<void> mergeUsedLeaves(String pubkeyHex, Iterable<int> leaves) async {
+    final normalized = leaves.map((e) => e % QuickPayCrypto.pqLeafCount).where((e) => e >= 0).toSet();
+    if (normalized.isEmpty) return;
+    final prefs = await SharedPreferences.getInstance();
+    Map<String, dynamic> map = {};
+    final raw = prefs.getString(_usedLeavesKey);
+    if (raw != null && raw.isNotEmpty) {
+      try {
+        map = Map<String, dynamic>.from(jsonDecode(raw) as Map);
+      } catch (_) {}
+    }
+    final cur = ((map[pubkeyHex] as List?) ?? const []).map((e) => (e as num).toInt()).toSet();
+    final before = cur.length;
+    cur.addAll(normalized);
+    if (cur.length == before) return;
+    map[pubkeyHex] = cur.toList()..sort();
+    await prefs.setString(_usedLeavesKey, jsonEncode(map));
+  }
+
+  Future<int?> nextUnusedLeaf(String pubkeyHex) async {
+    final used = await usedLeavesFor(pubkeyHex);
+    for (var i = 0; i < QuickPayCrypto.pqLeafCount; i++) {
+      if (!used.contains(i)) return i;
+    }
+    return null;
+  }
+
+  static List<Uint8List> _deriveKeys(String passphrase, Uint8List salt, {int rounds = 100000}) {
     final passBytes = utf8.encode(passphrase);
     var st = QuickPayCrypto.sha3_512([...salt, ...passBytes]);
-    for (var i = 0; i < 20000; i++) {
+    for (var i = 0; i < rounds; i++) {
       st = QuickPayCrypto.sha3_512([...st, ...salt, ...passBytes]);
     }
     return [Uint8List.fromList(st.sublist(0, 32)), Uint8List.fromList(st.sublist(32, 64))];
@@ -272,9 +347,10 @@ class WalletStore {
   }
 
   Future<void> _saveEncrypted(String passphrase) async {
+    const kdfRounds = 100000;
     final salt = QuickPayCrypto.generatePrivateKey().sublist(0, 16);
     final nonce = QuickPayCrypto.generatePrivateKey().sublist(0, 16);
-    final keys = _deriveKeys(passphrase, Uint8List.fromList(salt));
+    final keys = _deriveKeys(passphrase, Uint8List.fromList(salt), rounds: kdfRounds);
     final pt = Uint8List.fromList(utf8.encode(jsonEncode(accounts.map((a) => a.toJson()).toList())));
     final ct = _xorStream(keys[0], Uint8List.fromList(nonce), pt);
     final mac = QuickPayCrypto.sha3_256([...keys[1], ...nonce, ...ct]);
@@ -285,7 +361,8 @@ class WalletStore {
       jsonEncode({
         'version': 2,
         'encrypted': true,
-        'kdf': 'QP-SHA3-512-20K',
+        'kdf': 'QP-SHA3-512-100K',
+        'kdf_rounds': kdfRounds,
         'salt': _saltHex,
         'nonce': QuickPayCrypto.bytesToHex(nonce),
         'mac': QuickPayCrypto.bytesToHex(mac),
@@ -300,7 +377,8 @@ class WalletStore {
     final nonce = QuickPayCrypto.hexToBytes(root['nonce'].toString());
     final ct = QuickPayCrypto.hexToBytes(root['ciphertext'].toString());
     final expectedMac = QuickPayCrypto.hexToBytes(root['mac'].toString());
-    final keys = _deriveKeys(passphrase, salt);
+    final rounds = ((root['kdf_rounds'] as num?)?.toInt() ?? 20000).clamp(1000, 1000000);
+    final keys = _deriveKeys(passphrase, salt, rounds: rounds);
     final actualMac = QuickPayCrypto.sha3_256([...keys[1], ...nonce, ...ct]);
     var diff = expectedMac.length == 32 ? 0 : 1;
     if (expectedMac.length == 32) {

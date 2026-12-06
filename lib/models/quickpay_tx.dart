@@ -92,15 +92,23 @@ class P2PTxQKH {
 
   String txId() => QuickPayCrypto.hash256HexUtf8(canonicalJson());
 
-  void sign(Uint8List privateKey) {
+  void sign(Uint8List privateKey, {int? senderLeafIdx}) {
     if (QuickPayCrypto.isPqPubkeyHex(pubkey)) {
-      sig = QuickPayCrypto.signPqSha3(privateKey, signingPayloadBytes(), leafIdx: nonce);
+      sig = QuickPayCrypto.signPqSha3(
+        privateKey,
+        signingPayloadBytes(),
+        leafIdx: senderLeafIdx ?? nonce,
+      );
       return;
     }
     sig = QuickPayCrypto.signEd25519Qp(privateKey, signingPayloadBytes());
   }
 
-  void counterSignRecipient(Uint8List recipientPrivKey, String recipientPubkeyHex) {
+  void counterSignRecipient(
+    Uint8List recipientPrivKey,
+    String recipientPubkeyHex, {
+    int? recipientLeafIdx,
+  }) {
     if (!isQrMutual) {
       throw StateError('Transaction is not a 2-party QR mutual payment');
     }
@@ -110,13 +118,13 @@ class P2PTxQKH {
     if (!payerOk) {
       throw StateError('Payer signature in QR is invalid');
     }
-    if (QuickPayCrypto.deriveQkhAddress(QuickPayCrypto.hexToBytes(recipientPubkeyHex)) != to) {
+    if (!QuickPayCrypto.pubkeyMatchesQkhAddress(QuickPayCrypto.hexToBytes(recipientPubkeyHex), to)) {
       throw StateError('Recipient pubkey does not match transaction destination');
     }
     final aTxId = txId();
     final msg = utf8.encode(aTxId);
     final bSig = QuickPayCrypto.isPqPubkeyHex(recipientPubkeyHex)
-        ? QuickPayCrypto.signPqSha3(recipientPrivKey, msg)
+        ? QuickPayCrypto.signPqSha3(recipientPrivKey, msg, leafIdx: recipientLeafIdx)
         : QuickPayCrypto.signEd25519Qp(recipientPrivKey, msg);
     sig = '$sig$recipientPubkeyHex$bSig';
   }
@@ -153,7 +161,7 @@ class P2PTxQKH {
     final bPub = rest.substring(0, bPubLen);
     final bSig = rest.substring(bPubLen);
     try {
-      if (QuickPayCrypto.deriveQkhAddress(QuickPayCrypto.hexToBytes(bPub)) != to) {
+      if (!QuickPayCrypto.pubkeyMatchesQkhAddress(QuickPayCrypto.hexToBytes(bPub), to)) {
         return false;
       }
     } catch (_) {

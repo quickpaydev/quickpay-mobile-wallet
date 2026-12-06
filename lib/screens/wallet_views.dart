@@ -416,6 +416,8 @@ class _SwipeableBalanceCardState extends State<_SwipeableBalanceCard> {
         },
         itemBuilder: (_, idx) {
           final acc = widget.accounts.isEmpty ? null : widget.accounts[idx];
+          final netName = widget.currencyUnit == 'QPC' ? 'mainnet' : 'testnet';
+          final displayAddr = acc?.addressForNetwork(netName) ?? '';
           final isActive = idx == widget.selectedAccountIndex;
           final colors = _cardColorsForAddress(acc?.address ?? '', idx, widget.cardColorMap);
 
@@ -426,6 +428,7 @@ class _SwipeableBalanceCardState extends State<_SwipeableBalanceCard> {
                 : () => _showPayMeQrDialog(
                       context,
                       account: acc,
+                      displayAddress: displayAddr,
                       colors: colors,
                       onCopy: widget.onCopy,
                     ),
@@ -489,7 +492,7 @@ class _SwipeableBalanceCardState extends State<_SwipeableBalanceCard> {
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(
-                          acc != null ? _shortAddr(acc.address) : 'No Address',
+                          acc != null ? _shortAddr(displayAddr) : 'No Address',
                           style: const TextStyle(
                             color: Colors.white,
                             fontFamily: 'monospace',
@@ -502,7 +505,7 @@ class _SwipeableBalanceCardState extends State<_SwipeableBalanceCard> {
                           visualDensity: VisualDensity.compact,
                           tooltip: 'Copy address',
                           icon: const Icon(Icons.copy_rounded, color: Colors.white, size: 17),
-                          onPressed: () => widget.onCopy(acc.address),
+                          onPressed: () => widget.onCopy(displayAddr),
                         ),
                     ],
                   ),
@@ -660,6 +663,7 @@ class _HoldToPayMeCardState extends State<_HoldToPayMeCard> with SingleTickerPro
 Future<void> _showPayMeQrDialog(
   BuildContext context, {
   required WalletAccount account,
+  required String displayAddress,
   required List<Color> colors,
   required ValueChanged<String> onCopy,
 }) {
@@ -716,11 +720,11 @@ Future<void> _showPayMeQrDialog(
                         ),
                       ],
                     ),
-                    child: QrImageView(data: account.address, size: 210),
+                    child: QrImageView(data: displayAddress, size: 210),
                   ),
                   const SizedBox(height: 14),
                   SelectableText(
-                    account.address,
+                    displayAddress,
                     textAlign: TextAlign.center,
                     style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
                   ),
@@ -731,7 +735,7 @@ Future<void> _showPayMeQrDialog(
                         child: OutlinedButton.icon(
                           icon: const Icon(Icons.copy, size: 16),
                           label: const Text('Copy'),
-                          onPressed: () => onCopy(account.address),
+                          onPressed: () => onCopy(displayAddress),
                         ),
                       ),
                       const SizedBox(width: 10),
@@ -1117,7 +1121,9 @@ class _SendPageState extends State<SendPage> {
                       ),
                       if (widget.activeAccount != null)
                         Text(
-                          _shortAddr(widget.activeAccount!.address),
+                          _shortAddr(widget.activeAccount!.addressForNetwork(
+                            widget.currencyUnit == 'QPC' ? 'mainnet' : 'testnet',
+                          )),
                           style: const TextStyle(color: Colors.white70, fontFamily: 'monospace', fontSize: 11),
                         ),
                     ],
@@ -1298,6 +1304,7 @@ class _SendPageState extends State<SendPage> {
 class ReceivePage extends StatelessWidget {
   final List<WalletAccount> accounts;
   final int selectedAccountIndex;
+  final String network;
   final ValueChanged<int> onSelectAccount;
   final ValueChanged<String> onCopy;
 
@@ -1305,6 +1312,7 @@ class ReceivePage extends StatelessWidget {
     super.key,
     required this.accounts,
     required this.selectedAccountIndex,
+    required this.network,
     required this.onSelectAccount,
     required this.onCopy,
   });
@@ -1313,8 +1321,10 @@ class ReceivePage extends StatelessWidget {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final acc = accounts.isEmpty ? null : accounts[selectedAccountIndex.clamp(0, accounts.length - 1)];
+    final displayAddr = acc?.addressForNetwork(network) ?? '';
+    final unit = network == 'mainnet' ? 'QPC' : 'QP';
     return Scaffold(
-      appBar: AppBar(title: const Text('Receive QP')),
+      appBar: AppBar(title: Text('Receive $unit')),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
         children: [
@@ -1388,7 +1398,7 @@ class ReceivePage extends StatelessWidget {
                   (i) => DropdownMenuItem(
                     value: i,
                     child: Text(
-                      '${accounts[i].label.isEmpty ? 'QP-User' : accounts[i].label} (${_shortAddr(accounts[i].address)})',
+                      '${accounts[i].label.isEmpty ? 'QP-User' : accounts[i].label} (${_shortAddr(accounts[i].addressForNetwork(network))})',
                     ),
                   ),
                 ),
@@ -1438,7 +1448,7 @@ class ReceivePage extends StatelessWidget {
                         ),
                       ],
                     ),
-                    child: QrImageView(data: acc.address, size: 220),
+                    child: QrImageView(data: displayAddr, size: 220),
                   ),
                   const SizedBox(height: 18),
                   Container(
@@ -1450,7 +1460,7 @@ class ReceivePage extends StatelessWidget {
                       border: Border.all(color: cs.outlineVariant.withOpacity(0.3)),
                     ),
                     child: SelectableText(
-                      acc.address,
+                      displayAddr,
                       textAlign: TextAlign.center,
                       style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
                     ),
@@ -1467,7 +1477,7 @@ class ReceivePage extends StatelessWidget {
                       ),
                       icon: const Icon(Icons.copy_rounded),
                       label: const Text('Copy Wallet Address'),
-                      onPressed: () => onCopy(acc.address),
+                      onPressed: () => onCopy(displayAddr),
                     ),
                   ),
                 ],

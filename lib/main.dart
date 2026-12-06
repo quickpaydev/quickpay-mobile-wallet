@@ -107,7 +107,7 @@ class WalletHomeScreen extends StatefulWidget {
   State<WalletHomeScreen> createState() => _WalletHomeScreenState();
 }
 
-class _WalletHomeScreenState extends State<WalletHomeScreen> {
+class _WalletHomeScreenState extends State<WalletHomeScreen> with WidgetsBindingObserver {
   final WalletStore _store = WalletStore();
   final QuickPayRpcClient _rpc = QuickPayRpcClient();
 
@@ -160,12 +160,24 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _mainPageCtrl = PageController(initialPage: _tabIndex);
     _init();
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if ((state == AppLifecycleState.paused || state == AppLifecycleState.hidden) &&
+        _store.encrypted &&
+        !_store.locked) {
+      _store.lockNow();
+      if (mounted) setState(() {});
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _pollTimer?.cancel();
     _mainPageCtrl.dispose();
     _sendToCtrl.dispose();
@@ -190,9 +202,17 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
     final savedRpc = prefs.getString('rpc_url');
     final savedToken = prefs.getString('rpc_token');
     final savedExplorer = prefs.getString('explorer_url');
-    if (savedRpc != null && savedRpc.isNotEmpty) _rpc.rpcUrl = savedRpc;
+    if (savedRpc != null && savedRpc.isNotEmpty) {
+      _rpc.rpcUrl = savedRpc;
+    } else if (_selectedNetwork == 'mainnet') {
+      _rpc.rpcUrl = 'http://127.0.0.1:18401/';
+    }
     if (savedToken != null) _rpc.rpcToken = savedToken;
-    if (savedExplorer != null && savedExplorer.isNotEmpty) _rpc.explorerUrl = savedExplorer;
+    if (savedExplorer != null) {
+      _rpc.explorerUrl = savedExplorer;
+    } else if (_selectedNetwork == 'mainnet') {
+      _rpc.explorerUrl = '';
+    }
 
     _hideBalance = prefs.getBool('hide_balance') ?? false;
     _selectedAccountIndex = prefs.getInt('selected_account_index') ?? 0;
@@ -255,6 +275,7 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
   }
 
   String get _unit => _selectedNetwork == 'mainnet' ? 'QPC' : 'QP';
+  String _addrFor(WalletAccount acc) => acc.addressForNetwork(_selectedNetwork);
 
   WalletAccount? get _activeAccount {
     if (_store.accounts.isEmpty) return null;
@@ -298,7 +319,7 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
           lastErr = e.toString();
           return <String, dynamic>{};
         }),
-        _rpc.getAddressInfo(acc.address, page: 1, limit: 50).then((v) => addrData = v).catchError((e) {
+        _rpc.getAddressInfo(_addrFor(acc), page: 1, limit: 50).then((v) => addrData = v).catchError((e) {
           lastErr = e.toString();
           return <String, dynamic>{};
         }),
@@ -306,22 +327,28 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
 
       if (!mounted) return;
 
+      bool networkMatched = false;
+      bool wrongNetwork = false;
       if (overview != null && overview!.isNotEmpty) {
         final info = Map<String, dynamic>.from(overview!['info'] as Map? ?? {});
         final mempool = Map<String, dynamic>.from(overview!['mempool'] as Map? ?? {});
         final expectedTag = _selectedNetwork == 'mainnet' ? '00' : '01';
         final liveTag = info['version_tag']?.toString() ?? '';
-        if (liveTag.isEmpty || liveTag == expectedTag) {
+        final liveNet = info['network']?.toString().toLowerCase() ?? '';
+        if (liveTag == expectedTag || (liveTag.isEmpty && liveNet == _selectedNetwork)) {
+          networkMatched = true;
           _overviewInfo = info;
           _mempoolInfo = mempool;
           _chainHeight = (info['height'] as num?)?.toInt() ?? _chainHeight;
           _networkName = info['network']?.toString() ?? _networkName;
           _peerCount = (info['peer_count'] as num?)?.toInt() ?? _peerCount;
           _dataSource = overview!['source']?.toString() ?? _dataSource;
+        } else {
+          wrongNetwork = true;
         }
       }
 
-      if (addrData != null && addrData!.isNotEmpty) {
+      if (networkMatched && addrData != null && addrData!.isNotEmpty) {
         final txList = (addrData!['transactions'] as List? ?? [])
             .map((e) => Map<String, dynamic>.from(e as Map))
             .toList();
@@ -330,13 +357,26 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
         _nonce = (addrData!['nonce'] as num?)?.toInt() ?? 0;
         _txs = txList;
         _pendingDeltaUnits = _computePendingDeltaUnits(txList);
-        _processTxNotifications(acc.address, txList);
+        _processTxNotifications(_addrFor(acc), txList);
+      } else if (!networkMatched) {
+        _overviewInfo = const {};
+        _mempoolInfo = const {};
+        _chainHeight = 0;
+        _peerCount = 0;
+        _balance = '0.00000000';
+        _immature = '0.00000000';
+        _nonce = 0;
+        _txs = const [];
+        _pendingDeltaUnits = BigInt.zero;
       }
 
-      final ok = (overview != null && overview!.isNotEmpty) || (addrData != null && addrData!.isNotEmpty);
       setState(() {
-        _isOnline = ok;
-        _statusMsg = ok ? 'Synced #$_chainHeight' : 'Offline (${lastErr ?? "No response"})';
+        _isOnline = networkMatched;
+        _statusMsg = networkMatched
+            ? 'Synced #$_chainHeight'
+            : (wrongNetwork
+                ? 'Wrong network node (expected ${_selectedNetwork.toUpperCase()})'
+                : 'Offline (${lastErr ?? "No response"})');
       });
     } finally {
       _refreshInFlight = false;
@@ -671,7 +711,7 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            _keyCopyTile('QKH Address', acc.address),
+            _keyCopyTile('QKH Address', _addrFor(acc)),
             const SizedBox(height: 10),
             _keyCopyTile('Compressed Public Key', pubHex),
             const SizedBox(height: 10),
@@ -739,6 +779,17 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
     return (P2PTxQKH.formatUnits(sendUnits), P2PTxQKH.formatUnits(feeUnits));
   }
 
+  Future<int?> _allocatePqLeaf(String pubkeyHex, [Map<String, dynamic>? addrInfo]) async {
+    final chainLeaves = addrInfo?['used_pq_leaves'];
+    if (chainLeaves is List) {
+      await _store.mergeUsedLeaves(
+        pubkeyHex,
+        chainLeaves.whereType<num>().map((n) => n.toInt()),
+      );
+    }
+    return _store.nextUnusedLeaf(pubkeyHex);
+  }
+
   Future<bool> _sendStandardTx() async {
     if (!await _ensureUnlocked()) return false;
     final acc = _activeAccount;
@@ -746,25 +797,54 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
     setState(() => _sendingTx = true);
     try {
       final toAddr = _sendToCtrl.text.trim();
-      if (!QuickPayCrypto.isValidQkhAddress(toAddr)) {
-        throw const FormatException('Invalid recipient QKH address');
+      if (!QuickPayCrypto.isValidQkhAddress(toAddr, network: _selectedNetwork)) {
+        throw FormatException('Invalid $_selectedNetwork QKH address');
       }
+      final fromAddr = _addrFor(acc);
       final (amt, fee) = _resolveFeeInclusiveAmount(_sendAmtCtrl.text, _sendFeeCtrl.text);
-      final addrInfo = await _rpc.getAddressInfo(acc.address, page: 1, limit: 1);
+      final addrInfo = await _rpc.getAddressInfo(fromAddr, page: 1, limit: 1);
       final nextNonce = (addrInfo['nonce'] as num?)?.toInt() ?? _nonce;
+      final liveBalStr = (addrInfo['balance'] ?? _balance).toString();
+      final liveAvailUnits = P2PTxQKH.parseUnits(liveBalStr);
+      final sendUnits = P2PTxQKH.parseUnits(amt);
+      final feeUnits = P2PTxQKH.parseUnits(fee);
+      if (sendUnits + feeUnits > liveAvailUnits) {
+        throw FormatException('Insufficient spendable balance ($liveBalStr $_unit)');
+      }
+      final isPq = QuickPayCrypto.isPqPubkeyHex(acc.pubkeyHex);
+      final estWeight = isPq ? 5000 : 380;
+      final minFeeUnits = BigInt.from(100) * BigInt.from(estWeight);
+      if (feeUnits < minFeeUnits) {
+        throw FormatException(
+          'Fee $fee $_unit is below minimum network fee (${P2PTxQKH.formatUnits(minFeeUnits)} $_unit)',
+        );
+      }
+
+      int? pqLeaf;
+      if (isPq) {
+        pqLeaf = await _allocatePqLeaf(acc.pubkeyHex, addrInfo);
+        if (pqLeaf == null) {
+          throw StateError(
+            'All ${QuickPayCrypto.pqLeafCount} WOTS+ one-time leaves for this key are exhausted. Create a new quantum address.',
+          );
+        }
+      }
 
       final tx = P2PTxQKH(
-        from: acc.address,
+        from: fromAddr,
         to: toAddr,
         amount: amt,
         fee: fee,
         nonce: nextNonce,
-        script: QuickPayCrypto.isPqPubkeyHex(acc.pubkeyHex)
+        script: isPq
             ? P2PTxQKH.pqStandardScript
             : P2PTxQKH.standardScript,
         pubkey: acc.pubkeyHex,
       );
-      tx.sign(QuickPayCrypto.hexToBytes(acc.privkeyHex));
+      tx.sign(QuickPayCrypto.hexToBytes(acc.privkeyHex), senderLeafIdx: pqLeaf);
+      if (pqLeaf != null) {
+        await _store.recordUsedLeaf(acc.pubkeyHex, pqLeaf);
+      }
       final txid = await _rpc.sendRawTransaction(tx, versionTag: _versionTag, p2pPort: _p2pPort);
       if (mounted) {
         await showPaymentResultSplash(
@@ -803,17 +883,35 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
     if (acc == null) return;
     try {
       final toAddr = _qrToCtrl.text.trim();
-      if (!QuickPayCrypto.isValidQkhAddress(toAddr)) {
-        throw const FormatException('Invalid recipient QKH address');
+      if (!QuickPayCrypto.isValidQkhAddress(toAddr, network: _selectedNetwork)) {
+        throw FormatException('Invalid $_selectedNetwork QKH address');
       }
+      final fromAddr = _addrFor(acc);
       final isPq = QuickPayCrypto.isPqPubkeyHex(acc.pubkeyHex);
       final estFee = await _rpc.estimateFee(blocks: 1, weight: isPq ? 9800 : 380);
       final (amt, fee) = _resolveFeeInclusiveAmount(_qrAmtCtrl.text, estFee);
-      final addrInfo = await _rpc.getAddressInfo(acc.address, page: 1, limit: 1);
+      final addrInfo = await _rpc.getAddressInfo(fromAddr, page: 1, limit: 1);
       final nextNonce = (addrInfo['nonce'] as num?)?.toInt() ?? _nonce;
+      final liveBalStr = (addrInfo['balance'] ?? _balance).toString();
+      final liveAvailUnits = P2PTxQKH.parseUnits(liveBalStr);
+      final sendUnits = P2PTxQKH.parseUnits(amt);
+      final feeUnits = P2PTxQKH.parseUnits(fee);
+      if (sendUnits + feeUnits > liveAvailUnits) {
+        throw FormatException('Insufficient spendable balance ($liveBalStr $_unit)');
+      }
+
+      int? pqLeaf;
+      if (isPq) {
+        pqLeaf = await _allocatePqLeaf(acc.pubkeyHex, addrInfo);
+        if (pqLeaf == null) {
+          throw StateError(
+            'All ${QuickPayCrypto.pqLeafCount} WOTS+ one-time leaves for this key are exhausted. Create a new quantum address.',
+          );
+        }
+      }
 
       final tx = P2PTxQKH(
-        from: acc.address,
+        from: fromAddr,
         to: toAddr,
         amount: amt,
         fee: fee,
@@ -821,7 +919,10 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
         script: P2PTxQKH.qrMutualScript,
         pubkey: acc.pubkeyHex,
       );
-      tx.sign(QuickPayCrypto.hexToBytes(acc.privkeyHex));
+      tx.sign(QuickPayCrypto.hexToBytes(acc.privkeyHex), senderLeafIdx: pqLeaf);
+      if (pqLeaf != null) {
+        await _store.recordUsedLeaf(acc.pubkeyHex, pqLeaf);
+      }
       setState(() => _generatedQrPayload = tx.toQrPayload());
     } catch (e) {
       _showSnack('QR Error: $e', error: true);
@@ -850,7 +951,42 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
     if (acc == null) return;
     try {
       final tx = P2PTxQKH.fromQrPayload(_qrInputCtrl.text);
-      tx.counterSignRecipient(QuickPayCrypto.hexToBytes(acc.privkeyHex), acc.pubkeyHex);
+      final recAddr = _addrFor(acc);
+      if (!tx.isQrMutual) {
+        throw StateError('Transaction is not a 2-party QR mutual payment');
+      }
+      if (tx.to != recAddr) {
+        throw StateError('Recipient address does not match selected account ($recAddr)');
+      }
+      final payerOk = QuickPayCrypto.isPqPubkeyHex(tx.pubkey)
+          ? QuickPayCrypto.verifyPqSha3(tx.pubkey, tx.signingPayloadBytes(), tx.sig)
+          : QuickPayCrypto.verifyEd25519Qp(tx.pubkey, tx.signingPayloadBytes(), tx.sig);
+      if (!payerOk || !QuickPayCrypto.pubkeyMatchesQkhAddress(QuickPayCrypto.hexToBytes(tx.pubkey), tx.from)) {
+        throw StateError('Payer signature in QR is invalid');
+      }
+
+      final recPq = QuickPayCrypto.isPqPubkeyHex(acc.pubkeyHex);
+      int? recLeaf;
+      if (recPq) {
+        Map<String, dynamic>? addrInfo;
+        try {
+          addrInfo = await _rpc.getAddressInfo(recAddr, page: 1, limit: 1);
+        } catch (_) {}
+        recLeaf = await _allocatePqLeaf(acc.pubkeyHex, addrInfo);
+        if (recLeaf == null) {
+          throw StateError(
+            'All ${QuickPayCrypto.pqLeafCount} WOTS+ one-time leaves for this key are exhausted. Create a new quantum address.',
+          );
+        }
+      }
+      tx.counterSignRecipient(
+        QuickPayCrypto.hexToBytes(acc.privkeyHex),
+        acc.pubkeyHex,
+        recipientLeafIdx: recLeaf,
+      );
+      if (recLeaf != null) {
+        await _store.recordUsedLeaf(acc.pubkeyHex, recLeaf);
+      }
       final txid = await _rpc.sendRawTransaction(tx, versionTag: _versionTag, p2pPort: _p2pPort);
       if (mounted) {
         await showPaymentResultSplash(
@@ -965,6 +1101,7 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
         builder: (ctx, setPageState) => ReceivePage(
           accounts: _store.accounts,
           selectedAccountIndex: _selectedAccountIndex,
+          network: _selectedNetwork,
           onSelectAccount: (i) async {
             await _selectAccount(i);
             setPageState(() {});
@@ -1522,7 +1659,7 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
                 a.label.isEmpty ? 'QP-User' : a.label,
                 style: const TextStyle(fontWeight: FontWeight.w600),
               ),
-              subtitle: Text(a.address, style: const TextStyle(fontFamily: 'monospace', fontSize: 11)),
+              subtitle: Text(_addrFor(a), style: const TextStyle(fontFamily: 'monospace', fontSize: 11)),
               trailing: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
@@ -1534,7 +1671,7 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
                   IconButton(
                     tooltip: 'Copy address',
                     icon: const Icon(Icons.copy, size: 18),
-                    onPressed: () => _copyText(a.address, 'Address copied'),
+                    onPressed: () => _copyText(_addrFor(a), 'Address copied'),
                   ),
                 ],
               ),
@@ -1641,8 +1778,10 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
                   var nextRpc = _rpcUrlCtrl.text.trim();
                   var nextExp = _explorerUrlCtrl.text.trim();
                   if (nextNet == 'mainnet') {
-                    if (nextRpc.contains(':11152')) nextRpc = 'http://127.0.0.1:18401/';
-                    if (nextExp.contains('11154')) nextExp = '';
+                    if (nextRpc.contains(':11152') || nextRpc.contains(':11752')) {
+                      nextRpc = 'http://127.0.0.1:18401/';
+                    }
+                    if (nextExp.contains('11154') || nextExp.contains('11754')) nextExp = '';
                   } else if (nextNet == 'testnet') {
                     if (nextRpc.contains(':18401')) nextRpc = 'http://s4.natbox.io:11152/';
                     if (nextExp.isEmpty) nextExp = 'http://s4.natbox.io:11154';

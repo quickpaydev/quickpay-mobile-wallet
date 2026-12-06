@@ -45,8 +45,12 @@ class QuickPayRpcClient {
         return Map<String, dynamic>.from(res as Map);
       } catch (_) {}
     }
+    final base = explorerUrl.trim().replaceAll(RegExp(r'/+$'), '');
+    if (base.isEmpty) {
+      throw Exception('Explorer URL not configured');
+    }
     final uri = Uri.parse(
-      '${explorerUrl.replaceAll(RegExp(r'/+$'), '')}/api/address?addr=${Uri.encodeComponent(addressOrPubkey)}&page=$page&limit=$limit',
+      '$base/api/address?addr=${Uri.encodeComponent(addressOrPubkey)}&page=$page&limit=$limit',
     );
     final resp = await http.get(uri).timeout(const Duration(seconds: 12));
     if (resp.statusCode != 200) {
@@ -66,7 +70,11 @@ class QuickPayRpcClient {
         return {'info': info, 'mempool': mempool, 'source': 'rpc'};
       } catch (_) {}
     }
-    final uri = Uri.parse('${explorerUrl.replaceAll(RegExp(r'/+$'), '')}/api/overview');
+    final base = explorerUrl.trim().replaceAll(RegExp(r'/+$'), '');
+    if (base.isEmpty) {
+      throw Exception('Explorer URL not configured');
+    }
+    final uri = Uri.parse('$base/api/overview');
     final resp = await http.get(uri).timeout(const Duration(seconds: 10));
     if (resp.statusCode != 200) {
       throw Exception('Explorer HTTP ${resp.statusCode}');

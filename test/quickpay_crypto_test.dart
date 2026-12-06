@@ -12,7 +12,25 @@ void main() {
     final addrA = QuickPayCrypto.deriveQkhAddress(pubA);
     expect(QuickPayCrypto.isValidQkhAddress(addrA), isTrue);
     final tampered = '${addrA.substring(0, addrA.length - 1)}${addrA.endsWith('1') ? '2' : '1'}';
-    expect(QuickPayCrypto.isValidQkhAddress(tampered), isFalse);
+    expect(QuickPayCrypto.pubkeyMatchesQkhAddress(pubA, tampered), isFalse);
+
+    final vecSrc = QuickPayCrypto.hexToBytes('0abd73d439ac57c49a438f609342df72f35934e912');
+    expect(
+      QuickPayCrypto.deriveQkhAddress(vecSrc, prefixByte: QuickPayCrypto.mainnetAddressPrefixByte),
+      'QNEUpZJr67rcjjae2KCCGi9NDZYuTFFbDF',
+    );
+    expect(
+      QuickPayCrypto.deriveQkhAddress(vecSrc, prefixByte: 0x02),
+      'qJhgUciL1uYwTmnepYM7guJyK85e8awVw',
+    );
+    expect(
+      QuickPayCrypto.deriveQkhAddress(vecSrc, prefixByte: QuickPayCrypto.testnetAddressPrefixByte).startsWith('q'),
+      isTrue,
+    );
+    expect(QuickPayCrypto.isValidQkhAddress('QNEUpZJr67rcjjae2KCCGi9NDZYuTFFbDF', network: 'mainnet'), isTrue);
+    expect(QuickPayCrypto.isValidQkhAddress('qJhgUciL1uYwTmnepYM7guJyK85e8awVw', network: 'mainnet'), isFalse);
+    expect(QuickPayCrypto.isValidQkhAddress('QhGgkKF5wuyYwVqXge77MRv9r6xYE75Zizp', network: 'mainnet'), isFalse);
+    expect(QuickPayCrypto.isValidQkhAddress('QhGgkKF5wuyYwVqXge77MRv9r6xYE75Zizp', network: 'testnet'), isTrue);
 
     final privB = QuickPayCrypto.generatePrivateKey();
     final pubB = QuickPayCrypto.derivePublicKey(privB);
@@ -95,5 +113,33 @@ void main() {
     expect(pqBarcode.startsWith('QPQR-R:B'), isTrue);
     final pqBarcodeParsed = P2PTxQKH.fromQrPayload(pqBarcode);
     expect(pqBarcodeParsed.verifySignature(), isTrue);
+
+    // Non-nonce leaf index allocation (e.g. when leaf #0 was already consumed)
+    final retryTx = P2PTxQKH(
+      from: pqAddr,
+      to: bobAddr,
+      amount: '1.00000000',
+      fee: '0.00500000',
+      nonce: 0,
+      script: P2PTxQKH.pqStandardScript,
+      pubkey: pubPqHex,
+    );
+    retryTx.sign(privPq, senderLeafIdx: 7);
+    expect(retryTx.sig.startsWith('07000000'), isTrue);
+    expect(retryTx.verifySignature(), isTrue);
+
+    final retryQr = P2PTxQKH(
+      from: pqAddr,
+      to: bobAddr,
+      amount: '1.50000000',
+      fee: '0.00500000',
+      nonce: 0,
+      script: P2PTxQKH.qrMutualScript,
+      pubkey: pubPqHex,
+    );
+    retryQr.sign(privPq, senderLeafIdx: 9);
+    expect(retryQr.sig.startsWith('09000000'), isTrue);
+    retryQr.counterSignRecipient(privBob, QuickPayCrypto.bytesToHex(pubBob));
+    expect(retryQr.verifySignature(), isTrue);
   });
 }

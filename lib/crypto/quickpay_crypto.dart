@@ -200,9 +200,178 @@ class QuickPayCrypto {
     return out;
   }
 
-  static bool isValidQkhAddress(String addr) {
-    if (addr.length < 26 || addr.length > 64) return false;
-    if (!addr.startsWith('Qh')) return false;
+  static const int mainnetAddressPrefixByte = 0x3a;
+  static const int testnetAddressPrefixByte = 0x78;
+
+  static int addressPrefixByteForNetwork(String network) =>
+      network == 'mainnet' ? mainnetAddressPrefixByte : testnetAddressPrefixByte;
+
+  static int _rotr32(int x, int n) => ((x & 0xffffffff) >>> n) | ((x << (32 - n)) & 0xffffffff);
+  static int _rotl32(int x, int n) => ((x << n) & 0xffffffff) | ((x & 0xffffffff) >>> (32 - n));
+
+  static int _loadLe32(Uint8List b, int off) =>
+      (b[off] & 0xff) |
+      ((b[off + 1] & 0xff) << 8) |
+      ((b[off + 2] & 0xff) << 16) |
+      ((b[off + 3] & 0xff) << 24);
+
+  static void _storeLe32(Uint8List b, int off, int v) {
+    b[off] = v & 0xff;
+    b[off + 1] = (v >> 8) & 0xff;
+    b[off + 2] = (v >> 16) & 0xff;
+    b[off + 3] = (v >> 24) & 0xff;
+  }
+
+  static void _blake2sCompress(List<int> h, Uint8List block, int t, bool last) {
+    const iv = [
+      0x6A09E667, 0xBB67AE85, 0x3C6EF372, 0xA54FF53A,
+      0x510E527F, 0x9B05688C, 0x1F83D9AB, 0x5BE0CD19,
+    ];
+    const sigma = [
+      [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
+      [14, 10, 4, 8, 9, 15, 13, 6, 1, 12, 0, 2, 11, 7, 5, 3],
+      [11, 8, 12, 0, 5, 2, 15, 13, 10, 14, 3, 6, 7, 1, 9, 4],
+      [7, 9, 3, 1, 13, 12, 11, 14, 2, 6, 5, 10, 4, 0, 15, 8],
+      [9, 0, 5, 7, 2, 4, 10, 15, 14, 1, 11, 12, 6, 8, 3, 13],
+      [2, 12, 6, 10, 0, 11, 8, 3, 4, 13, 7, 5, 15, 14, 1, 9],
+      [12, 5, 1, 15, 14, 13, 4, 10, 0, 7, 6, 3, 9, 2, 8, 11],
+      [13, 11, 7, 14, 12, 1, 3, 9, 5, 0, 15, 4, 8, 6, 2, 10],
+      [6, 15, 14, 9, 11, 3, 0, 8, 12, 2, 13, 7, 1, 4, 10, 5],
+      [10, 2, 8, 4, 7, 6, 1, 5, 15, 11, 9, 14, 3, 12, 13, 0],
+    ];
+    final m = List<int>.generate(16, (i) => _loadLe32(block, i * 4));
+    final v = List<int>.filled(16, 0);
+    for (var i = 0; i < 8; i++) {
+      v[i] = h[i];
+      v[i + 8] = iv[i];
+    }
+    v[12] ^= t & 0xffffffff;
+    v[13] ^= (t ~/ 0x100000000) & 0xffffffff;
+    if (last) v[14] = (~v[14]) & 0xffffffff;
+
+    void g(int a, int b, int c, int d, int x, int y) {
+      v[a] = (v[a] + v[b] + x) & 0xffffffff;
+      v[d] = _rotr32(v[d] ^ v[a], 16);
+      v[c] = (v[c] + v[d]) & 0xffffffff;
+      v[b] = _rotr32(v[b] ^ v[c], 12);
+      v[a] = (v[a] + v[b] + y) & 0xffffffff;
+      v[d] = _rotr32(v[d] ^ v[a], 8);
+      v[c] = (v[c] + v[d]) & 0xffffffff;
+      v[b] = _rotr32(v[b] ^ v[c], 7);
+    }
+
+    for (var r = 0; r < 10; r++) {
+      final s = sigma[r];
+      g(0, 4, 8, 12, m[s[0]], m[s[1]]);
+      g(1, 5, 9, 13, m[s[2]], m[s[3]]);
+      g(2, 6, 10, 14, m[s[4]], m[s[5]]);
+      g(3, 7, 11, 15, m[s[6]], m[s[7]]);
+      g(0, 5, 10, 15, m[s[8]], m[s[9]]);
+      g(1, 6, 11, 12, m[s[10]], m[s[11]]);
+      g(2, 7, 8, 13, m[s[12]], m[s[13]]);
+      g(3, 4, 9, 14, m[s[14]], m[s[15]]);
+    }
+    for (var i = 0; i < 8; i++) {
+      h[i] = (h[i] ^ v[i] ^ v[i + 8]) & 0xffffffff;
+    }
+  }
+
+  static Uint8List blake2s256(Uint8List data) {
+    final h = [
+      0x6A09E667 ^ 0x01010020,
+      0xBB67AE85, 0x3C6EF372, 0xA54FF53A,
+      0x510E527F, 0x9B05688C, 0x1F83D9AB, 0x5BE0CD19,
+    ];
+    var t = 0;
+    var offset = 0;
+    while (data.length - offset > 64) {
+      t += 64;
+      _blake2sCompress(h, data.sublist(offset, offset + 64), t, false);
+      offset += 64;
+    }
+    final lastBlock = Uint8List(64);
+    final rem = data.length - offset;
+    if (rem > 0) lastBlock.setRange(0, rem, data, offset);
+    t += rem;
+    _blake2sCompress(h, lastBlock, t, true);
+    final out = Uint8List(32);
+    for (var i = 0; i < 8; i++) _storeLe32(out, i * 4, h[i]);
+    return out;
+  }
+
+  static Uint8List ripemd160(Uint8List data) {
+    const rl = [
+      0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,
+      7,4,13,1,10,6,15,3,12,0,9,5,2,14,11,8,
+      3,10,14,4,9,15,8,1,2,7,0,6,13,11,5,12,
+      1,9,11,10,0,8,12,4,13,3,7,15,14,5,6,2,
+      4,0,5,9,7,12,2,10,14,1,3,8,11,6,15,13,
+    ];
+    const rr = [
+      5,14,7,0,9,2,11,4,13,6,15,8,1,10,3,12,
+      6,11,3,7,0,13,5,10,14,15,8,12,4,9,1,2,
+      15,5,1,3,7,14,6,9,11,8,12,2,10,0,4,13,
+      8,6,4,1,3,11,15,0,5,12,2,13,9,7,10,14,
+      12,15,10,4,1,5,8,7,6,2,13,14,0,3,9,11,
+    ];
+    const sl = [
+      11,14,15,12,5,8,7,9,11,13,14,15,6,7,9,8,
+      7,6,8,13,11,9,7,15,7,12,15,9,11,7,13,12,
+      11,13,6,7,14,9,13,15,14,8,13,6,5,12,7,5,
+      11,12,14,15,14,15,9,8,9,14,5,6,8,6,5,12,
+      9,15,5,11,6,8,13,12,5,12,13,14,11,8,5,6,
+    ];
+    const sr = [
+      8,9,9,11,13,15,15,5,7,7,8,11,14,14,12,6,
+      9,13,15,7,12,8,9,11,7,7,12,7,6,15,13,11,
+      9,7,15,11,8,6,6,14,12,13,5,14,13,13,7,5,
+      15,5,8,11,14,14,6,14,6,9,12,9,12,5,15,8,
+      8,5,12,9,12,5,14,6,8,13,6,5,15,13,11,11,
+    ];
+    const kl = [0x00000000, 0x5A827999, 0x6ED9EBA1, 0x8F1BBCDC, 0xA953FD4E];
+    const kr = [0x50A28BE6, 0x5C4DD124, 0x6D703EF3, 0x7A6D76E9, 0x00000000];
+    int f(int r, int a, int b, int c) {
+      if (r == 0) return a ^ b ^ c;
+      if (r == 1) return (a & b) | ((~a) & c);
+      if (r == 2) return (a | (~b)) ^ c;
+      if (r == 3) return (a & c) | (b & (~c));
+      return a ^ (b | (~c));
+    }
+
+    final padLen = ((data.length + 9 + 63) ~/ 64) * 64;
+    final buf = Uint8List(padLen);
+    buf.setRange(0, data.length, data);
+    buf[data.length] = 0x80;
+    final bitLen = data.length * 8;
+    _storeLe32(buf, padLen - 8, bitLen & 0xffffffff);
+    _storeLe32(buf, padLen - 4, (bitLen ~/ 0x100000000) & 0xffffffff);
+
+    final state = [0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0];
+    for (var off = 0; off < padLen; off += 64) {
+      final x = List<int>.generate(16, (i) => _loadLe32(buf, off + i * 4));
+      var al = state[0], bl = state[1], cl = state[2], dl = state[3], el = state[4];
+      var ar = state[0], br = state[1], cr = state[2], dr = state[3], er = state[4];
+      for (var j = 0; j < 80; j++) {
+        final r = j ~/ 16;
+        final tl = (_rotl32((al + f(r, bl, cl, dl) + x[rl[j]] + kl[r]) & 0xffffffff, sl[j]) + el) & 0xffffffff;
+        al = el; el = dl; dl = _rotl32(cl, 10); cl = bl; bl = tl;
+        final tr = (_rotl32((ar + f(4 - r, br, cr, dr) + x[rr[j]] + kr[r]) & 0xffffffff, sr[j]) + er) & 0xffffffff;
+        ar = er; er = dr; dr = _rotl32(cr, 10); cr = br; br = tr;
+      }
+      final t = (state[1] + cl + dr) & 0xffffffff;
+      state[1] = (state[2] + dl + er) & 0xffffffff;
+      state[2] = (state[3] + el + ar) & 0xffffffff;
+      state[3] = (state[4] + al + br) & 0xffffffff;
+      state[4] = (state[0] + bl + cr) & 0xffffffff;
+      state[0] = t;
+    }
+    final out = Uint8List(20);
+    for (var i = 0; i < 5; i++) _storeLe32(out, i * 4, state[i]);
+    return out;
+  }
+
+  static bool _isLegacyQhFormat(String addr) {
+    if (addr.length < 26 || addr.length > 64 || !addr.startsWith('Qh')) return false;
     final raw = base58Decode(addr.substring(2));
     if (raw == null || raw.length != 24) return false;
     final p20 = raw.sublist(0, 20);
@@ -213,10 +382,37 @@ class QuickPayCrypto {
     return true;
   }
 
-  static String deriveQkhAddress(Uint8List pubkeyBytes) {
+  static bool isValidQkhAddress(String addr, {String? network}) {
+    if (addr.length < 26 || addr.length > 64) return false;
+    if (network == 'mainnet') {
+      final raw = base58Decode(addr);
+      return raw != null && raw.length == 25 && raw[0] == mainnetAddressPrefixByte;
+    }
+    if (_isLegacyQhFormat(addr)) return true;
+    final raw = base58Decode(addr);
+    if (raw == null || raw.length != 25) return false;
+    if (network == 'testnet') return raw[0] == testnetAddressPrefixByte || raw[0] == 0x02;
+    return raw[0] == mainnetAddressPrefixByte || raw[0] == testnetAddressPrefixByte || raw[0] == 0x02;
+  }
+
+  static String deriveQkhAddress(Uint8List pubkeyBytes, {int prefixByte = testnetAddressPrefixByte}) {
     if (pubkeyBytes.isEmpty) {
       throw ArgumentError('Public key bytes cannot be empty');
     }
+    if (prefixByte != mainnetAddressPrefixByte && prefixByte != testnetAddressPrefixByte && prefixByte != 0x02) {
+      throw ArgumentError('QKH address prefix byte must be 0x3a (Mainnet) or 0x78/0x02 (Testnet)');
+    }
+    final d1 = blake2s256(pubkeyBytes);
+    final d2 = blake2s256(d1);
+    final r160 = ripemd160(d2);
+    final raw25b = Uint8List(25);
+    raw25b[0] = prefixByte;
+    raw25b.setRange(1, 21, r160);
+    raw25b.setRange(21, 25, d2.sublist(0, 4));
+    return base58Encode(raw25b);
+  }
+
+  static String deriveLegacyQhAddress(Uint8List pubkeyBytes) {
     final h = hash256(pubkeyBytes);
     final p20 = h.sublist(0, 20);
     final csum = hash256(p20);
@@ -224,6 +420,16 @@ class QuickPayCrypto {
     payload.setRange(0, 20, p20);
     payload.setRange(20, 24, csum.sublist(0, 4));
     return 'Qh${base58Encode(payload)}';
+  }
+
+  static bool pubkeyMatchesQkhAddress(Uint8List pubkeyBytes, String addr, {String? network}) {
+    if (!isValidQkhAddress(addr, network: network)) return false;
+    if (_isLegacyQhFormat(addr)) {
+      return deriveLegacyQhAddress(pubkeyBytes) == addr;
+    }
+    final raw = base58Decode(addr);
+    if (raw == null || raw.length != 25) return false;
+    return deriveQkhAddress(pubkeyBytes, prefixByte: raw[0]) == addr;
   }
 
   // Ed25519-QP (uses SHA3-512 and 0x02 compressed prefix)
