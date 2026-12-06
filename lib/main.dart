@@ -247,6 +247,8 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
     }
   }
 
+  String get _unit => _versionTag == '00' ? 'QPC' : 'QP';
+
   WalletAccount? get _activeAccount {
     if (_store.accounts.isEmpty) return null;
     if (_selectedAccountIndex >= _store.accounts.length) _selectedAccountIndex = 0;
@@ -422,7 +424,7 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
         final isSend = dir == 'send';
         _pushNotification(
           WalletNotification(
-            title: isSend ? 'Sent -$amt QP' : 'Received +$amt QP',
+            title: isSend ? 'Sent -$amt $_unit' : 'Received +$amt $_unit',
             message: isConfirmed ? 'Confirmed in block #${tx['block_height'] ?? '-'}' : 'Pending in mempool',
             time: DateTime.now(),
             icon: isSend ? Icons.north_east_rounded : Icons.south_west_rounded,
@@ -435,7 +437,7 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
         _pushNotification(
           WalletNotification(
             title: 'Transaction Confirmed',
-            message: '${dir == 'send' ? '-' : '+'}$amt QP • Block #${tx['block_height'] ?? '-'}',
+            message: '${dir == 'send' ? '-' : '+'}$amt $_unit • Block #${tx['block_height'] ?? '-'}',
             time: DateTime.now(),
             icon: Icons.verified_rounded,
             color: const Color(0xFF22C55E),
@@ -717,7 +719,7 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
       throw const FormatException('Amount must be greater than the network fee');
     }
     if (availUnits > BigInt.zero && (sendUnits + feeUnits) > availUnits) {
-      throw FormatException('Insufficient balance (available: $_balance QP)');
+      throw FormatException('Insufficient balance (available: $_balance $_unit)');
     }
     return (P2PTxQKH.formatUnits(sendUnits), P2PTxQKH.formatUnits(feeUnits));
   }
@@ -759,6 +761,7 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
           fee: fee,
           toAddress: toAddr,
           txId: txid,
+          currencyUnit: _unit,
           onCopyTxId: (id) => _copyText(id, 'TX ID copied'),
         );
       }
@@ -844,6 +847,7 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
           fee: tx.fee,
           toAddress: tx.to,
           txId: txid,
+          currencyUnit: _unit,
           onCopyTxId: (id) => _copyText(id, 'TX ID copied'),
         );
       }
@@ -913,6 +917,7 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
         builder: (ctx, setPageState) => SendPage(
           activeAccount: _activeAccount,
           balance: _balance,
+          currencyUnit: _unit,
           toCtrl: _sendToCtrl,
           amtCtrl: _sendAmtCtrl,
           feeCtrl: _sendFeeCtrl,
@@ -1159,6 +1164,7 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
         nonce: _nonce,
         chainHeight: _chainHeight,
         networkName: _networkName,
+        currencyUnit: _unit,
         peerCount: _peerCount,
         hideBalance: _hideBalance,
         syncing: _syncing,

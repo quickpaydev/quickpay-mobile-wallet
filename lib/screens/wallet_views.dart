@@ -74,6 +74,7 @@ class HomeDashboardView extends StatelessWidget {
   final int nonce;
   final int chainHeight;
   final String networkName;
+  final String currencyUnit;
   final int peerCount;
   final bool hideBalance;
   final bool syncing;
@@ -106,6 +107,7 @@ class HomeDashboardView extends StatelessWidget {
     required this.nonce,
     required this.chainHeight,
     required this.networkName,
+    this.currencyUnit = 'QP',
     required this.peerCount,
     required this.hideBalance,
     required this.syncing,
@@ -134,7 +136,7 @@ class HomeDashboardView extends StatelessWidget {
     final greeting = _greetingForHour(DateTime.now().hour);
     final hasPending = pendingDeltaUnits != BigInt.zero;
     final pendingPrefix = pendingDeltaUnits > BigInt.zero ? '+' : '';
-    final pendingFormatted = '$pendingPrefix${P2PTxQKH.formatUnits(pendingDeltaUnits)} QP';
+    final pendingFormatted = '$pendingPrefix${P2PTxQKH.formatUnits(pendingDeltaUnits)} $currencyUnit';
     final hasImmature = P2PTxQKH.parseUnits(immatureBalance) > BigInt.zero;
 
     return RefreshIndicator(
@@ -430,7 +432,7 @@ class _SwipeableBalanceCardState extends State<_SwipeableBalanceCard> {
                 Row(
                   children: [
                     Text(
-                      acc?.label.isNotEmpty == true ? 'Active QP Balance • ${acc!.label}' : 'Active QP Balance',
+                      acc?.label.isNotEmpty == true ? 'Active $currencyUnit Balance • ${acc!.label}' : 'Active $currencyUnit Balance',
                       style: const TextStyle(color: Colors.white70, fontSize: 13, fontWeight: FontWeight.w500),
                     ),
                     const Spacer(),
@@ -464,7 +466,7 @@ class _SwipeableBalanceCardState extends State<_SwipeableBalanceCard> {
                         ),
                       if (widget.hasImmature)
                         _BalancePill(
-                          label: widget.hideBalance ? 'Immature: ••••' : 'Immature: ${widget.immatureBalance} QP',
+                          label: widget.hideBalance ? 'Immature: ••••' : 'Immature: ${widget.immatureBalance} $currencyUnit',
                           color: const Color(0xFFA855F7),
                         ),
                     ],
@@ -816,7 +818,7 @@ class _SpeedometerBalanceTextState extends State<_SpeedometerBalanceText>
   Widget build(BuildContext context) {
     if (widget.hideBalance) {
       return const Text(
-        '•••••••• QP',
+        '•••••••• $currencyUnit',
         style: TextStyle(
           color: Colors.white,
           fontSize: 28,
@@ -830,7 +832,7 @@ class _SpeedometerBalanceTextState extends State<_SpeedometerBalanceText>
       builder: (_, __) {
         final units = _ctrl.isAnimating ? _currentAnimatedUnits() : _toUnits;
         return Text(
-          '${P2PTxQKH.formatUnits(units)} QP',
+          '${P2PTxQKH.formatUnits(units)} $currencyUnit',
           style: const TextStyle(
             color: Colors.white,
             fontSize: 28,
@@ -971,7 +973,7 @@ class _TxTileCard extends StatelessWidget {
           children: [
             Expanded(
               child: Text(
-                hideBalance ? '$sign•••• QP' : '$sign$amt QP',
+                hideBalance ? '$sign•••• $currencyUnit' : '$sign$amt $currencyUnit',
                 style: TextStyle(
                   fontWeight: FontWeight.bold,
                   color: isSend ? const Color(0xFFF97316) : const Color(0xFF22C55E),
@@ -1005,6 +1007,7 @@ class _TxTileCard extends StatelessWidget {
 class SendPage extends StatefulWidget {
   final WalletAccount? activeAccount;
   final String balance;
+  final String currencyUnit;
   final TextEditingController toCtrl;
   final TextEditingController amtCtrl;
   final TextEditingController feeCtrl;
@@ -1019,6 +1022,7 @@ class SendPage extends StatefulWidget {
     super.key,
     required this.activeAccount,
     required this.balance,
+    this.currencyUnit = 'QP',
     required this.toCtrl,
     required this.amtCtrl,
     required this.feeCtrl,
@@ -1056,7 +1060,7 @@ class _SendPageState extends State<SendPage> {
 
     final cs = Theme.of(context).colorScheme;
     return Scaffold(
-      appBar: AppBar(title: const Text('Send QP')),
+      appBar: AppBar(title: Text('Send ${widget.currencyUnit}')),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
         children: [
@@ -1101,7 +1105,7 @@ class _SendPageState extends State<SendPage> {
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        '${widget.balance} QP',
+                        '${widget.balance} ${widget.currencyUnit}',
                         style: const TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.bold),
                       ),
                       if (widget.activeAccount != null)
@@ -1165,7 +1169,7 @@ class _SendPageState extends State<SendPage> {
                   onChanged: (_) => setState(() {}),
                   decoration: InputDecoration(
                     prefixIcon: const Icon(Icons.payments_outlined, size: 20),
-                    labelText: 'Amount (QP)',
+                    labelText: 'Amount (${widget.currencyUnit})',
                     filled: true,
                     fillColor: cs.surface.withOpacity(0.45),
                     border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
@@ -1185,7 +1189,7 @@ class _SendPageState extends State<SendPage> {
                   onChanged: (_) => setState(() {}),
                   decoration: InputDecoration(
                     prefixIcon: const Icon(Icons.local_gas_station_outlined, size: 20),
-                    labelText: 'Network Fee (QP)',
+                    labelText: 'Network Fee (${widget.currencyUnit})',
                     filled: true,
                     fillColor: cs.surface.withOpacity(0.45),
                     border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
@@ -1815,7 +1819,7 @@ class _QrPayTabViewState extends State<QrPayTabView> {
                             keyboardType: const TextInputType.numberWithOptions(decimal: true),
                             decoration: InputDecoration(
                               prefixIcon: const Icon(Icons.payments_outlined, size: 20),
-                              labelText: 'Amount (QP)',
+                              labelText: 'Amount (${widget.currencyUnit})',
                               filled: true,
                               fillColor: cs.surface.withOpacity(0.45),
                               border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),

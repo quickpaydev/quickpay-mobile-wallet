@@ -11,6 +11,7 @@ Future<void> showPaymentResultSplash(
   String? fee,
   String? toAddress,
   String? txId,
+  String currencyUnit = 'QP',
   ValueChanged<String>? onCopyTxId,
 }) {
   return Navigator.of(context, rootNavigator: true).push<void>(
@@ -27,6 +28,7 @@ Future<void> showPaymentResultSplash(
         fee: fee,
         toAddress: toAddress,
         txId: txId,
+        currencyUnit: currencyUnit,
         onCopyTxId: onCopyTxId,
       ),
       transitionsBuilder: (_, anim, __, child) => FadeTransition(
@@ -45,6 +47,7 @@ class PaymentResultSplash extends StatefulWidget {
   final String? fee;
   final String? toAddress;
   final String? txId;
+  final String currencyUnit;
   final ValueChanged<String>? onCopyTxId;
 
   const PaymentResultSplash({
@@ -56,6 +59,7 @@ class PaymentResultSplash extends StatefulWidget {
     this.fee,
     this.toAddress,
     this.txId,
+    this.currencyUnit = 'QP',
     this.onCopyTxId,
   });
 
@@ -197,9 +201,9 @@ class _PaymentResultSplashState extends State<PaymentResultSplash>
                                         crossAxisAlignment: CrossAxisAlignment.start,
                                         children: [
                                           if (widget.amount != null)
-                                            _DetailLine(label: 'Amount', value: '${widget.amount} QP'),
+                                            _DetailLine(label: 'Amount', value: '${widget.amount} ${widget.currencyUnit}'),
                                           if (widget.fee != null)
-                                            _DetailLine(label: 'Fee', value: '${widget.fee} QP'),
+                                            _DetailLine(label: 'Fee', value: '${widget.fee} ${widget.currencyUnit}'),
                                           if (widget.toAddress != null)
                                             _DetailLine(label: 'To', value: _shortAddr(widget.toAddress!)),
                                           if (widget.txId != null) ...[
@@ -406,7 +410,7 @@ class _QuickPayCoinPainter extends CustomPainter {
 
     final tp = TextPainter(
       text: const TextSpan(
-        text: 'QP',
+        text: widget.currencyUnit,
         style: TextStyle(
           color: Colors.white,
           fontSize: 22,
