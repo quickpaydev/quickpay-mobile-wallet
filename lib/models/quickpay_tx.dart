@@ -207,8 +207,98 @@ class P2PTxQKH {
     return '$prefix$body${tlv('63', crc)}';
   }
 
+  static const _base45Alphabet = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ \$%*+-./:';
+
+  static Uint8List _base45Decode(String s) {
+    final out = <int>[];
+    var i = 0;
+    while (i < s.length) {
+      final rem = s.length - i;
+      if (rem >= 3) {
+        final c = _base45Alphabet.indexOf(s[i]);
+        final d = _base45Alphabet.indexOf(s[i + 1]);
+        final e = _base45Alphabet.indexOf(s[i + 2]);
+        if (c < 0 || d < 0 || e < 0) throw const FormatException('Invalid Base45 char');
+        final v = c + 45 * d + 2025 * e;
+        if (v > 65535) throw const FormatException('Base45 overflow');
+        out.add((v >> 8) & 0xFF);
+        out.add(v & 0xFF);
+        i += 3;
+      } else if (rem == 2) {
+        final c = _base45Alphabet.indexOf(s[i]);
+        final d = _base45Alphabet.indexOf(s[i + 1]);
+        if (c < 0 || d < 0) throw const FormatException('Invalid Base45 char');
+        final v = c + 45 * d;
+        if (v > 255) throw const FormatException('Base45 byte overflow');
+        out.add(v);
+        i += 2;
+      } else {
+        throw const FormatException('Invalid Base45 length');
+      }
+    }
+    return Uint8List.fromList(out);
+  }
+
   static P2PTxQKH fromQrPayload(String qrPayload) {
     final raw = qrPayload.trim();
+    if (raw.startsWith('QPQR-R:B') && raw.length > 8) {
+      final bytes = _base45Decode(raw.substring(8));
+      if (bytes.length < 16 || bytes[0] != 0x01) {
+        throw const FormatException('Invalid compact QPQR-R binary payload');
+      }
+      final body = bytes.sublist(0, bytes.length - 4);
+      final expected = QuickPayCrypto.hash256(body);
+      for (var i = 0; i < 4; i++) {
+        if (bytes[bytes.length - 4 + i] != expected[i]) {
+          throw const FormatException('Compact QPQR-R checksum mismatch');
+        }
+      }
+      var pos = 1;
+      final end = bytes.length - 4;
+      String readStr() {
+        if (pos >= end) throw const FormatException('Truncated compact QPQR-R');
+        final n = bytes[pos++];
+        if (pos + n > end) throw const FormatException('Truncated compact QPQR-R field');
+        final s = utf8.decode(bytes.sublist(pos, pos + n));
+        pos += n;
+        return s;
+      }
+      Uint8List readBytes1() {
+        if (pos >= end) throw const FormatException('Truncated compact QPQR-R');
+        final n = bytes[pos++];
+        if (pos + n > end) throw const FormatException('Truncated compact QPQR-R bytes');
+        final b = bytes.sublist(pos, pos + n);
+        pos += n;
+        return Uint8List.fromList(b);
+      }
+      final fromAddr = readStr();
+      final toAddr = readStr();
+      final amt = readStr();
+      final feeStr = readStr();
+      if (pos + 8 > end) throw const FormatException('Truncated compact QPQR-R nonce');
+      var nonceVal = 0;
+      for (var i = 0; i < 8; i++) {
+        nonceVal |= (bytes[pos++] << (8 * i));
+      }
+      final scriptHex = QuickPayCrypto.bytesToHex(readBytes1());
+      final pubHex = QuickPayCrypto.bytesToHex(readBytes1());
+      if (pos + 2 > end) throw const FormatException('Truncated compact QPQR-R sig length');
+      final sigLen = bytes[pos] | (bytes[pos + 1] << 8);
+      pos += 2;
+      if (pos + sigLen != end) throw const FormatException('Compact QPQR-R sig length mismatch');
+      final sigHex = QuickPayCrypto.bytesToHex(bytes.sublist(pos, pos + sigLen));
+      return P2PTxQKH(
+        from: fromAddr,
+        to: toAddr,
+        amount: amt,
+        fee: feeStr,
+        nonce: nonceVal,
+        script: scriptHex,
+        pubkey: pubHex,
+        sig: sigHex,
+      );
+    }
+
     var isPqQr = false;
     late final String body;
     if (raw.startsWith('QPQR-R:') && raw.length > 7) {
