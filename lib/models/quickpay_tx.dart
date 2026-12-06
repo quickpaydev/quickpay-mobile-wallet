@@ -209,6 +209,67 @@ class P2PTxQKH {
 
   static const _base45Alphabet = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ \$%*+-./:';
 
+  static String _base45Encode(Uint8List data) {
+    final buf = StringBuffer();
+    for (var i = 0; i < data.length; i += 2) {
+      if (i + 1 < data.length) {
+        var v = (data[i] << 8) | data[i + 1];
+        final c = v % 45;
+        v ~/= 45;
+        final d = v % 45;
+        final e = v ~/ 45;
+        buf.write(_base45Alphabet[c]);
+        buf.write(_base45Alphabet[d]);
+        buf.write(_base45Alphabet[e]);
+      } else {
+        final v = data[i];
+        buf.write(_base45Alphabet[v % 45]);
+        buf.write(_base45Alphabet[v ~/ 45]);
+      }
+    }
+    return buf.toString();
+  }
+
+  String toQrBarcodeString() {
+    final usePqQr = QuickPayCrypto.isPqPubkeyHex(pubkey) ||
+        sig.length > 999 ||
+        pubkey.length > 999 ||
+        from.length > 999 ||
+        to.length > 999 ||
+        script.length > 999;
+    if (!usePqQr) return toQrPayload();
+
+    final out = <int>[0x01];
+    void pushStr(String s) {
+      final b = utf8.encode(s);
+      if (b.length > 255) throw ArgumentError('Field exceeds compact QR limit');
+      out.add(b.length);
+      out.addAll(b);
+    }
+    void pushBytes1(Uint8List b) {
+      if (b.length > 255) throw ArgumentError('Bytes field exceeds compact QR limit');
+      out.add(b.length);
+      out.addAll(b);
+    }
+    pushStr(from);
+    pushStr(to);
+    pushStr(amount);
+    pushStr(fee);
+    for (var i = 0; i < 8; i++) {
+      out.add((nonce >> (8 * i)) & 0xFF);
+    }
+    pushBytes1(QuickPayCrypto.hexToBytes(script));
+    pushBytes1(QuickPayCrypto.hexToBytes(pubkey));
+    final sigBytes = QuickPayCrypto.hexToBytes(sig);
+    if (sigBytes.length > 65535) throw ArgumentError('Signature exceeds compact QR limit');
+    out.add(sigBytes.length & 0xFF);
+    out.add((sigBytes.length >> 8) & 0xFF);
+    out.addAll(sigBytes);
+    final h = QuickPayCrypto.hash256(out);
+    out.addAll(h.sublist(0, 4));
+    return 'QPQR-R:B${_base45Encode(Uint8List.fromList(out))}';
+  }
+
   static Uint8List _base45Decode(String s) {
     final out = <int>[];
     var i = 0;

@@ -90,5 +90,10 @@ void main() {
     expect(pqQrPayload.startsWith('QPQR-R:'), isTrue);
     final pqQrParsed = P2PTxQKH.fromQrPayload(pqQrPayload);
     expect(pqQrParsed.verifySignature(), isTrue);
+
+    final pqBarcode = qrTx.toQrBarcodeString();
+    expect(pqBarcode.startsWith('QPQR-R:B'), isTrue);
+    final pqBarcodeParsed = P2PTxQKH.fromQrPayload(pqBarcode);
+    expect(pqBarcodeParsed.verifySignature(), isTrue);
   });
 }

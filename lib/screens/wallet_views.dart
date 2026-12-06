@@ -1561,8 +1561,8 @@ class _QrPayTabViewState extends State<QrPayTabView> {
                     const SizedBox(height: 3),
                     Text(
                       _mode == 0
-                          ? 'Scan or paste a QPQR1 payload to counter-sign & settle'
-                          : 'Generate a signed QPQR1 barcode for instant payment',
+                          ? 'Scan or paste a QPQR-R / QPQR1 payload to counter-sign & settle'
+                          : 'Generate a signed QPQR-R / QPQR1 barcode for instant payment',
                       style: const TextStyle(color: Colors.white70, fontSize: 12),
                     ),
                   ],
@@ -1658,8 +1658,8 @@ class _QrPayTabViewState extends State<QrPayTabView> {
                             style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
                             onChanged: (_) => setState(() {}),
                             decoration: InputDecoration(
-                              labelText: 'QPQR1:... Payment Code',
-                              hintText: 'Paste QPQR1:0000201... code here',
+                              labelText: 'QPQR-R / QPQR1 Payment Code',
+                              hintText: 'Paste QPQR-R:... or QPQR1:... code here',
                               filled: true,
                               fillColor: cs.surface.withOpacity(0.5),
                               border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
@@ -1696,7 +1696,7 @@ class _QrPayTabViewState extends State<QrPayTabView> {
                                       const Icon(Icons.verified_rounded, color: Color(0xFF22C55E), size: 18),
                                       const SizedBox(width: 6),
                                       const Text(
-                                        'Verified QPQR1 Receipt',
+                                        'Verified QPQR Receipt',
                                         style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
                                       ),
                                       const Spacer(),
@@ -1898,7 +1898,10 @@ class _QrPayTabViewState extends State<QrPayTabView> {
                                       ],
                                     ),
                                     padding: const EdgeInsets.all(14),
-                                    child: QrImageView(data: widget.generatedQrPayload, size: 210),
+                                    child: QrImageView(
+                                      data: P2PTxQKH.fromQrPayload(widget.generatedQrPayload).toQrBarcodeString(),
+                                      size: 220,
+                                    ),
                                   ),
                                   const SizedBox(height: 12),
                                   OutlinedButton.icon(
