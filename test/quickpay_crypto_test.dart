@@ -45,4 +45,45 @@ void main() {
       'a7ffc6f8bf1ed76651c14756a061d662f580ff4de43b49fa82d80a4b80f8434a',
     );
   });
+
+  test('QuickPay QP-PQ-SHA3 quantum-resistant keypair, tx, and QR-Pay roundtrip', () {
+    final privPq = QuickPayCrypto.generatePrivateKey();
+    final pubPq = QuickPayCrypto.derivePqPublicKey(privPq);
+    expect(pubPq.length, 33);
+    expect(pubPq[0], 0x03);
+    final pubPqHex = QuickPayCrypto.bytesToHex(pubPq);
+    expect(QuickPayCrypto.isPqPubkeyHex(pubPqHex), isTrue);
+    final pqAddr = QuickPayCrypto.deriveQkhAddress(pubPq);
+    expect(QuickPayCrypto.isValidQkhAddress(pqAddr), isTrue);
+
+    final privBob = QuickPayCrypto.generatePrivateKey();
+    final pubBob = QuickPayCrypto.derivePublicKey(privBob);
+    final bobAddr = QuickPayCrypto.deriveQkhAddress(pubBob);
+
+    final tx = P2PTxQKH(
+      from: pqAddr,
+      to: bobAddr,
+      amount: '5.00000000',
+      fee: '0.00500000',
+      nonce: 0,
+      script: P2PTxQKH.pqStandardScript,
+      pubkey: pubPqHex,
+    );
+    tx.sign(privPq);
+    expect(tx.sig.length, QuickPayCrypto.pqSigHexLen);
+    expect(tx.verifySignature(), isTrue);
+
+    final qrTx = P2PTxQKH(
+      from: pqAddr,
+      to: bobAddr,
+      amount: '2.00000000',
+      fee: '0.00500000',
+      nonce: 1,
+      script: P2PTxQKH.qrMutualScript,
+      pubkey: pubPqHex,
+    );
+    qrTx.sign(privPq);
+    qrTx.counterSignRecipient(privBob, QuickPayCrypto.bytesToHex(pubBob));
+    expect(qrTx.verifySignature(), isTrue);
+  });
 }

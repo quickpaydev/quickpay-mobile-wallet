@@ -145,9 +145,11 @@ class WalletStore {
     }
   }
 
-  WalletAccount createNewAccount({String label = ''}) {
+  WalletAccount createNewAccount({String label = '', bool quantumPq = false}) {
     final priv = QuickPayCrypto.generatePrivateKey();
-    final pub = QuickPayCrypto.derivePublicKey(priv);
+    final pub = quantumPq
+        ? QuickPayCrypto.derivePqPublicKey(priv)
+        : QuickPayCrypto.derivePublicKey(priv);
     final addr = QuickPayCrypto.deriveQkhAddress(pub);
     final acc = WalletAccount(
       label: label,

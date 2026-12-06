@@ -5,6 +5,7 @@ import '../crypto/quickpay_crypto.dart';
 class P2PTxQKH {
   static const String qrMutualScript = '515201';
   static const String standardScript = '76a91400';
+  static const String pqStandardScript = '76a91403';
 
   final String from;
   final String to;
@@ -92,6 +93,10 @@ class P2PTxQKH {
   String txId() => QuickPayCrypto.hash256HexUtf8(canonicalJson());
 
   void sign(Uint8List privateKey) {
+    if (QuickPayCrypto.isPqPubkeyHex(pubkey)) {
+      sig = QuickPayCrypto.signPqSha3(privateKey, signingPayloadBytes(), leafIdx: nonce);
+      return;
+    }
     sig = QuickPayCrypto.signEd25519Qp(privateKey, signingPayloadBytes());
   }
 
@@ -99,29 +104,54 @@ class P2PTxQKH {
     if (!isQrMutual) {
       throw StateError('Transaction is not a 2-party QR mutual payment');
     }
-    if (!QuickPayCrypto.verifyEd25519Qp(pubkey, signingPayloadBytes(), sig)) {
+    final payerOk = QuickPayCrypto.isPqPubkeyHex(pubkey)
+        ? QuickPayCrypto.verifyPqSha3(pubkey, signingPayloadBytes(), sig)
+        : QuickPayCrypto.verifyEd25519Qp(pubkey, signingPayloadBytes(), sig);
+    if (!payerOk) {
       throw StateError('Payer signature in QR is invalid');
     }
     if (QuickPayCrypto.deriveQkhAddress(QuickPayCrypto.hexToBytes(recipientPubkeyHex)) != to) {
       throw StateError('Recipient pubkey does not match transaction destination');
     }
     final aTxId = txId();
-    final bSig = QuickPayCrypto.signEd25519Qp(recipientPrivKey, utf8.encode(aTxId));
+    final msg = utf8.encode(aTxId);
+    final bSig = QuickPayCrypto.isPqPubkeyHex(recipientPubkeyHex)
+        ? QuickPayCrypto.signPqSha3(recipientPrivKey, msg)
+        : QuickPayCrypto.signEd25519Qp(recipientPrivKey, msg);
     sig = '$sig$recipientPubkeyHex$bSig';
   }
 
   bool verifySignature() {
+    final payerPq = QuickPayCrypto.isPqPubkeyHex(pubkey);
     if (!isQrMutual) {
-      return QuickPayCrypto.verifyEd25519Qp(pubkey, signingPayloadBytes(), sig);
+      return payerPq
+          ? QuickPayCrypto.verifyPqSha3(pubkey, signingPayloadBytes(), sig)
+          : QuickPayCrypto.verifyEd25519Qp(pubkey, signingPayloadBytes(), sig);
     }
-    if (sig.length != 322 && sig.length != 320 && sig.length != 386) return false;
-    final aSig = sig.substring(0, 128);
-    final bPubLen = sig.length - 256;
-    final bPub = sig.substring(128, 128 + bPubLen);
-    final bSig = sig.substring(128 + bPubLen);
-    if (!QuickPayCrypto.verifyEd25519Qp(pubkey, signingPayloadBytes(), aSig)) {
-      return false;
+    final aSigLen = payerPq ? QuickPayCrypto.pqSigHexLen : 128;
+    if (sig.length <= aSigLen + 66) return false;
+    final aSig = sig.substring(0, aSigLen);
+    final payerOk = payerPq
+        ? QuickPayCrypto.verifyPqSha3(pubkey, signingPayloadBytes(), aSig)
+        : QuickPayCrypto.verifyEd25519Qp(pubkey, signingPayloadBytes(), aSig);
+    if (!payerOk) return false;
+
+    final rest = sig.substring(aSigLen);
+    var bPubLen = 0;
+    for (final cand in const [66, 64, 130]) {
+      if (rest.length > cand) {
+        final candPub = rest.substring(0, cand);
+        final candSig = rest.substring(cand);
+        final expectLen = QuickPayCrypto.isPqPubkeyHex(candPub) ? QuickPayCrypto.pqSigHexLen : 128;
+        if (candSig.length == expectLen) {
+          bPubLen = cand;
+          break;
+        }
+      }
     }
+    if (bPubLen == 0) return false;
+    final bPub = rest.substring(0, bPubLen);
+    final bSig = rest.substring(bPubLen);
     try {
       if (QuickPayCrypto.deriveQkhAddress(QuickPayCrypto.hexToBytes(bPub)) != to) {
         return false;
@@ -139,7 +169,10 @@ class P2PTxQKH {
       pubkey: pubkey,
       sig: aSig,
     );
-    return QuickPayCrypto.verifyEd25519Qp(bPub, utf8.encode(txA.txId()), bSig);
+    final msg = utf8.encode(txA.txId());
+    return QuickPayCrypto.isPqPubkeyHex(bPub)
+        ? QuickPayCrypto.verifyPqSha3(bPub, msg, bSig)
+        : QuickPayCrypto.verifyEd25519Qp(bPub, msg, bSig);
   }
 
   String toQrPayload() {

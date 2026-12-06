@@ -742,7 +742,9 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
         amount: amt,
         fee: fee,
         nonce: nextNonce,
-        script: P2PTxQKH.standardScript,
+        script: QuickPayCrypto.isPqPubkeyHex(acc.pubkeyHex)
+            ? P2PTxQKH.pqStandardScript
+            : P2PTxQKH.standardScript,
         pubkey: acc.pubkeyHex,
       );
       tx.sign(QuickPayCrypto.hexToBytes(acc.privkeyHex));
@@ -1303,6 +1305,24 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
                     onPressed: () async {
                       if (!await _ensureUnlocked()) return;
                       _store.createNewAccount(label: 'Addr ${_store.accounts.length + 1}');
+                      await _store.save();
+                      await _ensureCardColorsForAccounts();
+                      await _selectAccount(_store.accounts.length - 1);
+                    },
+                  ),
+                  OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: Colors.white,
+                      side: BorderSide(color: Colors.white.withOpacity(0.45)),
+                    ),
+                    icon: const Icon(Icons.shield_moon_outlined, size: 16),
+                    label: const Text('New Quantum Addr'),
+                    onPressed: () async {
+                      if (!await _ensureUnlocked()) return;
+                      _store.createNewAccount(
+                        label: 'PQ-Wallet ${_store.accounts.length + 1}',
+                        quantumPq: true,
+                      );
                       await _store.save();
                       await _ensureCardColorsForAccounts();
                       await _selectAccount(_store.accounts.length - 1);
