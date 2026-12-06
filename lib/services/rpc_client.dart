@@ -92,9 +92,18 @@ class QuickPayRpcClient {
       final overview = await getNetworkOverview();
       final fees = overview['fees'];
       if (fees is Map && fees[blocks.toString()] != null && fees[blocks.toString()] != '-') {
-        return fees[blocks.toString()].toString();
+        final rawFee = fees[blocks.toString()].toString();
+        if (weight <= 360) return rawFee;
+        final baseUnits = P2PTxQKH.parseUnits(rawFee);
+        final scaledUnits = (baseUnits * BigInt.from(weight) + BigInt.from(359)) ~/ BigInt.from(360);
+        final minUnits = BigInt.from(100) * BigInt.from(weight);
+        return P2PTxQKH.formatUnits(scaledUnits > minUnits ? scaledUnits : minUnits);
       }
     } catch (_) {}
+    if (weight > 360) {
+      final minUnits = BigInt.from(100) * BigInt.from(weight);
+      return P2PTxQKH.formatUnits(minUnits);
+    }
     return '0.00076000';
   }
 
@@ -127,8 +136,11 @@ class QuickPayRpcClient {
         }
         if (resp.statusCode == 400 || resp.statusCode == 502) {
           final decoded = jsonDecode(resp.body) as Map<String, dynamic>;
-          throw Exception(decoded['error']?.toString() ?? 'Broadcast rejected');
+          final errMsg = decoded['error']?.toString() ?? 'Broadcast rejected';
+          throw FormatException(errMsg);
         }
+      } on FormatException {
+        rethrow;
       } catch (e) {
         if (e.toString().contains('Broadcast rejected') || e.toString().contains('Insufficient') || e.toString().contains('nonce')) {
           rethrow;

@@ -901,6 +901,12 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
   }
 
   void _openSendPage() {
+    final isPq = _activeAccount != null && QuickPayCrypto.isPqPubkeyHex(_activeAccount!.pubkeyHex);
+    if (isPq && _sendFeeCtrl.text.trim() == '0.00076000') {
+      _sendFeeCtrl.text = '0.00520000';
+    } else if (!isPq && _sendFeeCtrl.text.trim() == '0.00520000') {
+      _sendFeeCtrl.text = '0.00076000';
+    }
     _pushServicePage(
       (_) => StatefulBuilder(
         builder: (ctx, setPageState) => SendPage(
@@ -916,7 +922,8 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
             setPageState(() {});
           },
           onEstimateFee: () async {
-            final fee = await _rpc.estimateFee(blocks: 1, weight: 360);
+            final pq = _activeAccount != null && QuickPayCrypto.isPqPubkeyHex(_activeAccount!.pubkeyHex);
+            final fee = await _rpc.estimateFee(blocks: 1, weight: pq ? 5000 : 360);
             _sendFeeCtrl.text = fee;
             setPageState(() {});
           },
