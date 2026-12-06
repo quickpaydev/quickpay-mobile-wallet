@@ -5,8 +5,15 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 class SplashGateScreen extends StatefulWidget {
   final Widget Function() homeBuilder;
+  final String? subtitleOverride;
+  final Duration splashDuration;
 
-  const SplashGateScreen({super.key, required this.homeBuilder});
+  const SplashGateScreen({
+    super.key,
+    required this.homeBuilder,
+    this.subtitleOverride,
+    this.splashDuration = const Duration(milliseconds: 2400),
+  });
 
   @override
   State<SplashGateScreen> createState() => _SplashGateScreenState();
@@ -30,7 +37,7 @@ class _SplashGateScreenState extends State<SplashGateScreen>
   Future<void> _proceedAfterSplash() async {
     final prefs = await SharedPreferences.getInstance();
     final onboarded = prefs.getBool('onboarding_completed') ?? false;
-    await Future<void>.delayed(const Duration(milliseconds: 2400));
+    await Future<void>.delayed(widget.splashDuration);
     if (!mounted || _navigated) return;
     _navigated = true;
 
@@ -112,9 +119,9 @@ class _SplashGateScreenState extends State<SplashGateScreen>
                   ),
                 ),
                 const SizedBox(height: 8),
-                const Text(
-                  'Fastest QR Payment Solutions.',
-                  style: TextStyle(
+                Text(
+                  widget.subtitleOverride ?? 'Fastest QR Payment Solutions.',
+                  style: const TextStyle(
                     color: Color(0xFF7DD3FC),
                     fontSize: 15,
                     fontWeight: FontWeight.w500,

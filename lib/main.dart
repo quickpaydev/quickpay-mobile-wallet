@@ -1638,53 +1638,42 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> {
                   if (nextNet == _selectedNetwork) return;
                   final prefs = await SharedPreferences.getInstance();
                   await prefs.setString('qp_network', nextNet);
-                  setState(() {
-                    _switchingNetwork = true;
-                    _selectedNetwork = nextNet;
-                    _networkName = nextNet;
-                    _overviewInfo = {};
-                    _mempoolInfo = {};
-                    _txs = [];
-                    _balance = '0.00000000';
-                    _immature = '0.00000000';
-                    _nonce = 0;
-                    _chainHeight = 0;
-                    _peerCount = 0;
-                    if (nextNet == 'mainnet') {
-                      if (_rpcUrlCtrl.text.contains(':11152')) {
-                        _rpcUrlCtrl.text = 'http://127.0.0.1:18401/';
-                      }
-                      if (_explorerUrlCtrl.text.contains('11154')) {
-                        _explorerUrlCtrl.text = '';
-                      }
-                    } else if (nextNet == 'testnet') {
-                      if (_rpcUrlCtrl.text.contains(':18401')) {
-                        _rpcUrlCtrl.text = 'http://s4.natbox.io:11152/';
-                      }
-                      if (_explorerUrlCtrl.text.trim().isEmpty) {
-                        _explorerUrlCtrl.text = 'http://s4.natbox.io:11154';
-                      }
-                    }
-                    _rpc.rpcUrl = _rpcUrlCtrl.text.trim();
-                    _rpc.explorerUrl = _explorerUrlCtrl.text.trim();
-                    _tabIndex = 0;
-                  });
-                  await prefs.setString('rpc_url', _rpc.rpcUrl);
-                  await prefs.setString('explorer_url', _rpc.explorerUrl);
-                  if (_mainPageCtrl.hasClients) {
-                    _mainPageCtrl.animateToPage(
-                      0,
-                      duration: const Duration(milliseconds: 520),
-                      curve: Curves.easeOutCubic,
-                    );
+                  var nextRpc = _rpcUrlCtrl.text.trim();
+                  var nextExp = _explorerUrlCtrl.text.trim();
+                  if (nextNet == 'mainnet') {
+                    if (nextRpc.contains(':11152')) nextRpc = 'http://127.0.0.1:18401/';
+                    if (nextExp.contains('11154')) nextExp = '';
+                  } else if (nextNet == 'testnet') {
+                    if (nextRpc.contains(':18401')) nextRpc = 'http://s4.natbox.io:11152/';
+                    if (nextExp.isEmpty) nextExp = 'http://s4.natbox.io:11154';
                   }
-                  await Future.wait([
-                    Future<void>.delayed(const Duration(milliseconds: 550)),
-                    _refreshBalance(),
-                  ]);
-                  if (mounted) {
-                    setState(() => _switchingNetwork = false);
-                  }
+                  await prefs.setString('rpc_url', nextRpc);
+                  await prefs.setString('explorer_url', nextExp);
+                  if (!mounted) return;
+                  Navigator.of(context).pushReplacement(
+                    PageRouteBuilder<void>(
+                      transitionDuration: const Duration(milliseconds: 450),
+                      pageBuilder: (_, __, ___) => SplashGateScreen(
+                        subtitleOverride:
+                            'Switching to ${nextNet == 'mainnet' ? 'Mainnet' : 'Testnet'}...',
+                        splashDuration: const Duration(milliseconds: 1600),
+                        homeBuilder: () => WalletHomeScreen(
+                          darkMode: widget.darkMode,
+                          onToggleDark: widget.onToggleDark,
+                        ),
+                      ),
+                      transitionsBuilder: (_, anim, __, child) {
+                        final curved = CurvedAnimation(parent: anim, curve: Curves.easeOutCubic);
+                        return FadeTransition(
+                          opacity: curved,
+                          child: ScaleTransition(
+                            scale: Tween<double>(begin: 0.96, end: 1.0).animate(curved),
+                            child: child,
+                          ),
+                        );
+                      },
+                    ),
+                  );
                 },
               ),
               const SizedBox(height: 12),
