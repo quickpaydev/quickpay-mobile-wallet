@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:isolate';
 import 'dart:math' as math;
 import 'dart:ui';
 
@@ -123,6 +124,8 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> with WidgetsBinding
   bool _isOnline = false;
   bool _hideBalance = false;
   bool _sendingTx = false;
+  bool _generatingQr = false;
+  bool _acceptingQr = false;
   bool _switchingNetwork = false;
   bool _deductFeeFromAmount = true;
 
@@ -230,7 +233,7 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> with WidgetsBinding
 
     await _store.load();
     if (_store.accounts.isEmpty) {
-      _store.createNewAccount(label: 'QP-User');
+      await _store.createNewAccountAsync(label: 'QP-User');
       await _store.save();
     }
     await _ensureCardColorsForAccounts(prefs);
@@ -841,7 +844,21 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> with WidgetsBinding
             : P2PTxQKH.standardScript,
         pubkey: acc.pubkeyHex,
       );
-      tx.sign(QuickPayCrypto.hexToBytes(acc.privkeyHex), senderLeafIdx: pqLeaf);
+      final privBytes = QuickPayCrypto.hexToBytes(acc.privkeyHex);
+      final signedSig = await Isolate.run(() {
+        final workerTx = P2PTxQKH(
+          from: tx.from,
+          to: tx.to,
+          amount: tx.amount,
+          fee: tx.fee,
+          nonce: tx.nonce,
+          script: tx.script,
+          pubkey: tx.pubkey,
+        );
+        workerTx.sign(privBytes, senderLeafIdx: pqLeaf);
+        return workerTx.sig;
+      });
+      tx.sig = signedSig;
       if (pqLeaf != null) {
         await _store.recordUsedLeaf(acc.pubkeyHex, pqLeaf);
       }
@@ -878,9 +895,11 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> with WidgetsBinding
   }
 
   Future<void> _generateQrPayment() async {
+    if (_generatingQr) return;
     if (!await _ensureUnlocked()) return;
     final acc = _activeAccount;
     if (acc == null) return;
+    setState(() => _generatingQr = true);
     try {
       final toAddr = _qrToCtrl.text.trim();
       if (!QuickPayCrypto.isValidQkhAddress(toAddr, network: _selectedNetwork)) {
@@ -919,13 +938,29 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> with WidgetsBinding
         script: P2PTxQKH.qrMutualScript,
         pubkey: acc.pubkeyHex,
       );
-      tx.sign(QuickPayCrypto.hexToBytes(acc.privkeyHex), senderLeafIdx: pqLeaf);
+      final privBytes = QuickPayCrypto.hexToBytes(acc.privkeyHex);
+      final qrResult = await Isolate.run(() {
+        final workerTx = P2PTxQKH(
+          from: tx.from,
+          to: tx.to,
+          amount: tx.amount,
+          fee: tx.fee,
+          nonce: tx.nonce,
+          script: tx.script,
+          pubkey: tx.pubkey,
+        );
+        workerTx.sign(privBytes, senderLeafIdx: pqLeaf);
+        return (workerTx.sig, workerTx.toQrPayload());
+      });
+      tx.sig = qrResult.$1;
       if (pqLeaf != null) {
         await _store.recordUsedLeaf(acc.pubkeyHex, pqLeaf);
       }
-      setState(() => _generatedQrPayload = tx.toQrPayload());
+      if (mounted) setState(() => _generatedQrPayload = qrResult.$2);
     } catch (e) {
       _showSnack('QR Error: $e', error: true);
+    } finally {
+      if (mounted) setState(() => _generatingQr = false);
     }
   }
 
@@ -946,24 +981,30 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> with WidgetsBinding
   }
 
   Future<void> _acceptAndBroadcastQr() async {
+    if (_acceptingQr) return;
     if (!await _ensureUnlocked()) return;
     final acc = _activeAccount;
     if (acc == null) return;
+    setState(() => _acceptingQr = true);
     try {
-      final tx = P2PTxQKH.fromQrPayload(_qrInputCtrl.text);
+      final rawIn = _qrInputCtrl.text;
       final recAddr = _addrFor(acc);
-      if (!tx.isQrMutual) {
-        throw StateError('Transaction is not a 2-party QR mutual payment');
-      }
-      if (tx.to != recAddr) {
-        throw StateError('Recipient address does not match selected account ($recAddr)');
-      }
-      final payerOk = QuickPayCrypto.isPqPubkeyHex(tx.pubkey)
-          ? QuickPayCrypto.verifyPqSha3(tx.pubkey, tx.signingPayloadBytes(), tx.sig)
-          : QuickPayCrypto.verifyEd25519Qp(tx.pubkey, tx.signingPayloadBytes(), tx.sig);
-      if (!payerOk || !QuickPayCrypto.pubkeyMatchesQkhAddress(QuickPayCrypto.hexToBytes(tx.pubkey), tx.from)) {
-        throw StateError('Payer signature in QR is invalid');
-      }
+      final tx = await Isolate.run(() {
+        final parsed = P2PTxQKH.fromQrPayload(rawIn);
+        if (!parsed.isQrMutual) {
+          throw StateError('Transaction is not a 2-party QR mutual payment');
+        }
+        if (parsed.to != recAddr) {
+          throw StateError('Recipient address does not match selected account ($recAddr)');
+        }
+        final payerOk = QuickPayCrypto.isPqPubkeyHex(parsed.pubkey)
+            ? QuickPayCrypto.verifyPqSha3(parsed.pubkey, parsed.signingPayloadBytes(), parsed.sig)
+            : QuickPayCrypto.verifyEd25519Qp(parsed.pubkey, parsed.signingPayloadBytes(), parsed.sig);
+        if (!payerOk || !QuickPayCrypto.pubkeyMatchesQkhAddress(QuickPayCrypto.hexToBytes(parsed.pubkey), parsed.from)) {
+          throw StateError('Payer signature in QR is invalid');
+        }
+        return parsed;
+      });
 
       final recPq = QuickPayCrypto.isPqPubkeyHex(acc.pubkeyHex);
       int? recLeaf;
@@ -979,11 +1020,27 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> with WidgetsBinding
           );
         }
       }
-      tx.counterSignRecipient(
-        QuickPayCrypto.hexToBytes(acc.privkeyHex),
-        acc.pubkeyHex,
-        recipientLeafIdx: recLeaf,
-      );
+      final recPrivBytes = QuickPayCrypto.hexToBytes(acc.privkeyHex);
+      final recPubHex = acc.pubkeyHex;
+      final counterSig = await Isolate.run(() {
+        final workerTx = P2PTxQKH(
+          from: tx.from,
+          to: tx.to,
+          amount: tx.amount,
+          fee: tx.fee,
+          nonce: tx.nonce,
+          script: tx.script,
+          pubkey: tx.pubkey,
+          sig: tx.sig,
+        );
+        workerTx.counterSignRecipient(
+          recPrivBytes,
+          recPubHex,
+          recipientLeafIdx: recLeaf,
+        );
+        return workerTx.sig;
+      });
+      tx.sig = counterSig;
       if (recLeaf != null) {
         await _store.recordUsedLeaf(acc.pubkeyHex, recLeaf);
       }
@@ -1012,6 +1069,8 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> with WidgetsBinding
           subtitle: e.toString().replaceFirst('Exception: ', ''),
         );
       }
+    } finally {
+      if (mounted) setState(() => _acceptingQr = false);
     }
   }
 
@@ -1212,7 +1271,7 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> with WidgetsBinding
     );
     if (confirmed != true) return;
     try {
-      final acc = _store.importPrivateKey(
+      final acc = await _store.importPrivateKeyAsync(
         privCtrl.text.trim(),
         label: labelCtrl.text.trim().isEmpty ? 'Imported' : labelCtrl.text.trim(),
       );
@@ -1356,6 +1415,8 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> with WidgetsBinding
         onScanCamera: () => _scanQrWithCamera(addressMode: false),
         onAcceptBroadcast: _acceptAndBroadcastQr,
         onCopy: (v) => _copyText(v, 'QPQR-R payload copied'),
+        generatingQr: _generatingQr,
+        acceptingQr: _acceptingQr,
       ),
       NetworkTabView(
         overviewInfo: _overviewInfo,
@@ -1591,7 +1652,7 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> with WidgetsBinding
                     label: const Text('New Address'),
                     onPressed: () async {
                       if (!await _ensureUnlocked()) return;
-                      _store.createNewAccount(label: 'Addr ${_store.accounts.length + 1}');
+                      await _store.createNewAccountAsync(label: 'Addr ${_store.accounts.length + 1}');
                       await _store.save();
                       await _ensureCardColorsForAccounts();
                       await _selectAccount(_store.accounts.length - 1);

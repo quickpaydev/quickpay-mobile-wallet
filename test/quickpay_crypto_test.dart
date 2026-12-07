@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:quickpay_mobile/crypto/quickpay_crypto.dart';
 import 'package:quickpay_mobile/models/quickpay_tx.dart';
+import 'package:quickpay_mobile/screens/wallet_views.dart';
 
 void main() {
   test('QuickPay Ed25519-QP keypair, QKH address, and QPQR1 roundtrip', () {
@@ -141,5 +142,27 @@ void main() {
     expect(retryQr.sig.startsWith('09000000'), isTrue);
     retryQr.counterSignRecipient(privBob, QuickPayCrypto.bytesToHex(pubBob));
     expect(retryQr.verifySignature(), isTrue);
+
+    // Out-of-bounds WOTS+ leaf throws RangeError rather than wrapping
+    expect(
+      () => retryTx.sign(privPq, senderLeafIdx: QuickPayCrypto.pqLeafCount),
+      throwsRangeError,
+    );
+
+    // Full QP-PQ-SHA3 QPQR-R barcode fits cleanly via QR Alphanumeric mode
+    final payerOnlyQr = P2PTxQKH(
+      from: pqAddr,
+      to: bobAddr,
+      amount: '10000.00000000',
+      fee: '0.00980000',
+      nonce: 42,
+      script: P2PTxQKH.qrMutualScript,
+      pubkey: pubPqHex,
+    );
+    payerOnlyQr.sign(privPq, senderLeafIdx: 3);
+    final barcode = payerOnlyQr.toQrBarcodeString();
+    expect(barcode.startsWith('QPQR-R:B'), isTrue);
+    final qrCode = buildPaymentQrCode(barcode);
+    expect(qrCode.typeNumber, inInclusiveRange(1, 40));
   });
 }

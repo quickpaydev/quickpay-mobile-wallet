@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:isolate';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -174,6 +175,22 @@ class WalletStore {
     return acc;
   }
 
+  Future<WalletAccount> createNewAccountAsync({String label = '', bool quantumPq = true}) async {
+    final priv = QuickPayCrypto.generatePrivateKey();
+    final pub = await Isolate.run(() => quantumPq
+        ? QuickPayCrypto.derivePqPublicKey(priv)
+        : QuickPayCrypto.derivePublicKey(priv));
+    final addr = QuickPayCrypto.deriveQkhAddress(pub);
+    final acc = WalletAccount(
+      label: label,
+      address: addr,
+      pubkeyHex: QuickPayCrypto.bytesToHex(pub),
+      privkeyHex: QuickPayCrypto.bytesToHex(priv),
+    );
+    accounts.add(acc);
+    return acc;
+  }
+
   void renameAccount(int index, String newLabel) {
     if (index < 0 || index >= accounts.length) return;
     accounts[index].label = newLabel.trim();
@@ -187,6 +204,27 @@ class WalletStore {
     final pub = quantumPq
         ? QuickPayCrypto.derivePqPublicKey(priv)
         : QuickPayCrypto.derivePublicKey(priv);
+    final addr = QuickPayCrypto.deriveQkhAddress(pub);
+    final existing = accounts.where((a) => a.address == addr).toList();
+    if (existing.isNotEmpty) return existing.first;
+    final acc = WalletAccount(
+      label: label,
+      address: addr,
+      pubkeyHex: QuickPayCrypto.bytesToHex(pub),
+      privkeyHex: QuickPayCrypto.bytesToHex(priv),
+    );
+    accounts.add(acc);
+    return acc;
+  }
+
+  Future<WalletAccount> importPrivateKeyAsync(String privHex, {String label = '', bool quantumPq = true}) async {
+    final priv = QuickPayCrypto.hexToBytes(privHex);
+    if (priv.length != 32 || priv.every((b) => b == 0)) {
+      throw const FormatException('Private key must be 32 non-zero bytes (64 hex chars)');
+    }
+    final pub = await Isolate.run(() => quantumPq
+        ? QuickPayCrypto.derivePqPublicKey(priv)
+        : QuickPayCrypto.derivePublicKey(priv));
     final addr = QuickPayCrypto.deriveQkhAddress(pub);
     final existing = accounts.where((a) => a.address == addr).toList();
     if (existing.isNotEmpty) return existing.first;

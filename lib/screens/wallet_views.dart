@@ -43,6 +43,39 @@ List<Color> _cardColorsForAddress(String address, int index, Map<String, int> co
   return cardPalettes[index % cardPalettes.length];
 }
 
+const List<int> _qrAlphaMaxCharsLevelL = [
+  25, 47, 77, 114, 154, 195, 224, 279, 335, 395,
+  468, 535, 619, 667, 758, 854, 938, 1046, 1153, 1249,
+  1352, 1460, 1588, 1704, 1853, 1990, 2132, 2223, 2369, 2520,
+  2677, 2840, 3009, 3183, 3351, 3537, 3729, 3927, 4087, 4296,
+];
+
+final RegExp _qrAlphaNumRegex =
+    RegExp(r'^[-0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ $%*+./:]+$');
+
+QrCode buildPaymentQrCode(String data) {
+  if (_qrAlphaNumRegex.hasMatch(data) && data.length <= _qrAlphaMaxCharsLevelL.last) {
+    var version = 40;
+    for (var i = 0; i < _qrAlphaMaxCharsLevelL.length; i++) {
+      if (data.length <= _qrAlphaMaxCharsLevelL[i]) {
+        version = i + 1;
+        break;
+      }
+    }
+    while (version <= 40) {
+      try {
+        final qr = QrCode(version, QrErrorCorrectLevel.L)..addAlphaNumeric(data);
+        // Constructing QrImage triggers data/layout validation so capacity mismatches throw here.
+        QrImage(qr);
+        return qr;
+      } on InputTooLongException {
+        version++;
+      }
+    }
+  }
+  return QrCode.fromData(data: data, errorCorrectLevel: QrErrorCorrectLevel.L);
+}
+
 String _formatUnixTime(dynamic ts) {
   if (ts == null) return '-';
   final sec = (ts is num) ? ts.toInt() : int.tryParse(ts.toString()) ?? 0;
@@ -1216,22 +1249,25 @@ class _SendPageState extends State<SendPage> {
                   ),
                 ),
                 const SizedBox(height: 10),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: cs.surface.withOpacity(0.35),
+                Material(
+                  color: cs.surface.withOpacity(0.35),
+                  shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(14),
-                    border: Border.all(color: cs.outlineVariant.withOpacity(0.25)),
+                    side: BorderSide(color: cs.outlineVariant.withOpacity(0.25)),
                   ),
-                  child: SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('Deduct fee from amount', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-                    subtitle: const Text('Pay fee from available coin balance', style: TextStyle(fontSize: 11)),
-                    value: widget.deductFeeFromAmount,
-                    onChanged: (v) {
-                      widget.onToggleDeductFee(v);
-                      setState(() {});
-                    },
+                  clipBehavior: Clip.antiAlias,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                    child: SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Deduct fee from amount', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                      subtitle: const Text('Pay fee from available coin balance', style: TextStyle(fontSize: 11)),
+                      value: widget.deductFeeFromAmount,
+                      onChanged: (v) {
+                        widget.onToggleDeductFee(v);
+                        setState(() {});
+                      },
+                    ),
                   ),
                 ),
               ],
@@ -1503,6 +1539,8 @@ class QrPayTabView extends StatefulWidget {
   final Future<void> Function() onScanCamera;
   final Future<void> Function() onAcceptBroadcast;
   final ValueChanged<String> onCopy;
+  final bool generatingQr;
+  final bool acceptingQr;
 
   const QrPayTabView({
     super.key,
@@ -1518,6 +1556,8 @@ class QrPayTabView extends StatefulWidget {
     required this.onScanCamera,
     required this.onAcceptBroadcast,
     required this.onCopy,
+    this.generatingQr = false,
+    this.acceptingQr = false,
   });
 
   @override
@@ -1526,6 +1566,30 @@ class QrPayTabView extends StatefulWidget {
 
 class _QrPayTabViewState extends State<QrPayTabView> {
   int _mode = 0; // 0 = Scan / Accept TLV, 1 = Create TLV
+  String _cachedPayload = '';
+  QrCode? _cachedQrCode;
+  String? _cachedQrError;
+
+  void _ensureQrPrepared(String rawPayload) {
+    if (rawPayload.isEmpty) {
+      _cachedPayload = '';
+      _cachedQrCode = null;
+      _cachedQrError = null;
+      return;
+    }
+    if (rawPayload == _cachedPayload && (_cachedQrCode != null || _cachedQrError != null)) {
+      return;
+    }
+    _cachedPayload = rawPayload;
+    try {
+      final barcode = P2PTxQKH.fromQrPayload(rawPayload).toQrBarcodeString();
+      _cachedQrCode = buildPaymentQrCode(barcode);
+      _cachedQrError = null;
+    } catch (e) {
+      _cachedQrCode = null;
+      _cachedQrError = e.toString();
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -1768,9 +1832,15 @@ class _QrPayTabViewState extends State<QrPayTabView> {
                               padding: const EdgeInsets.symmetric(vertical: 14),
                               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                             ),
-                            icon: const Icon(Icons.verified_user_outlined),
-                            label: const Text('Counter-Sign & Broadcast'),
-                            onPressed: widget.onAcceptBroadcast,
+                            icon: widget.acceptingQr
+                                ? const SizedBox(
+                                    width: 18,
+                                    height: 18,
+                                    child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                                  )
+                                : const Icon(Icons.verified_user_outlined),
+                            label: Text(widget.acceptingQr ? 'Counter-Signing...' : 'Counter-Sign & Broadcast'),
+                            onPressed: widget.acceptingQr ? null : widget.onAcceptBroadcast,
                           ),
                         ],
                       ),
@@ -1852,19 +1922,22 @@ class _QrPayTabViewState extends State<QrPayTabView> {
                             ),
                           ),
                           const SizedBox(height: 10),
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-                            decoration: BoxDecoration(
-                              color: cs.surface.withOpacity(0.35),
+                          Material(
+                            color: cs.surface.withOpacity(0.35),
+                            shape: RoundedRectangleBorder(
                               borderRadius: BorderRadius.circular(14),
-                              border: Border.all(color: cs.outlineVariant.withOpacity(0.25)),
+                              side: BorderSide(color: cs.outlineVariant.withOpacity(0.25)),
                             ),
-                            child: SwitchListTile(
-                              contentPadding: EdgeInsets.zero,
-                              title: const Text('Deduct fee from amount', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-                              subtitle: const Text('Pay fee from available coin balance', style: TextStyle(fontSize: 11)),
-                              value: widget.deductFeeFromAmount,
-                              onChanged: widget.onToggleDeductFee,
+                            clipBehavior: Clip.antiAlias,
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                              child: SwitchListTile(
+                                contentPadding: EdgeInsets.zero,
+                                title: const Text('Deduct fee from amount', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                                subtitle: const Text('Pay fee from available coin balance', style: TextStyle(fontSize: 11)),
+                                value: widget.deductFeeFromAmount,
+                                onChanged: widget.onToggleDeductFee,
+                              ),
                             ),
                           ),
                           const SizedBox(height: 14),
@@ -1875,12 +1948,21 @@ class _QrPayTabViewState extends State<QrPayTabView> {
                               padding: const EdgeInsets.symmetric(vertical: 14),
                               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                             ),
-                            icon: const Icon(Icons.qr_code_2_rounded),
-                            label: const Text('Generate QR-Pay'),
-                            onPressed: widget.onGenerateQr,
+                            icon: widget.generatingQr
+                                ? const SizedBox(
+                                    width: 18,
+                                    height: 18,
+                                    child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                                  )
+                                : const Icon(Icons.qr_code_2_rounded),
+                            label: Text(widget.generatingQr ? 'Signing QR-Pay...' : 'Generate QR-Pay'),
+                            onPressed: widget.generatingQr ? null : widget.onGenerateQr,
                           ),
                           if (widget.generatedQrPayload.isNotEmpty) ...[
-                            const SizedBox(height: 18),
+                            Builder(builder: (_) {
+                              _ensureQrPrepared(widget.generatedQrPayload);
+                              return const SizedBox(height: 18);
+                            }),
                             Container(
                               padding: const EdgeInsets.all(16),
                               decoration: BoxDecoration(
@@ -1921,10 +2003,27 @@ class _QrPayTabViewState extends State<QrPayTabView> {
                                       ],
                                     ),
                                     padding: const EdgeInsets.all(14),
-                                    child: QrImageView(
-                                      data: P2PTxQKH.fromQrPayload(widget.generatedQrPayload).toQrBarcodeString(),
-                                      size: 220,
-                                    ),
+                                    child: _cachedQrCode != null
+                                        ? QrImageView.withQr(
+                                            qr: _cachedQrCode!,
+                                            size: 256,
+                                            errorStateBuilder: (_, err) => SizedBox(
+                                              width: 256,
+                                              child: Text(
+                                                'QR unavailable ($err). Use Copy Payment Code below.',
+                                                style: const TextStyle(color: Colors.black87, fontSize: 12),
+                                                textAlign: TextAlign.center,
+                                              ),
+                                            ),
+                                          )
+                                        : SizedBox(
+                                            width: 256,
+                                            child: Text(
+                                              'QR unavailable (${_cachedQrError ?? 'encoding error'}). Use Copy Payment Code below.',
+                                              style: const TextStyle(color: Colors.black87, fontSize: 12),
+                                              textAlign: TextAlign.center,
+                                            ),
+                                          ),
                                   ),
                                   const SizedBox(height: 12),
                                   OutlinedButton.icon(

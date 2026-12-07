@@ -11,120 +11,151 @@ class QuickPayCrypto {
     10, 7, 11, 17, 18, 3, 5, 16, 8, 21, 24, 4,
     15, 23, 19, 13, 12, 2, 20, 14, 22, 9, 6, 1,
   ];
-  static final List<BigInt> _keccakRndc = [
-    BigInt.parse('0000000000000001', radix: 16),
-    BigInt.parse('0000000000008082', radix: 16),
-    BigInt.parse('800000000000808a', radix: 16),
-    BigInt.parse('8000000080008000', radix: 16),
-    BigInt.parse('000000000000808b', radix: 16),
-    BigInt.parse('0000000080000001', radix: 16),
-    BigInt.parse('8000000080008081', radix: 16),
-    BigInt.parse('8000000000008009', radix: 16),
-    BigInt.parse('000000000000008a', radix: 16),
-    BigInt.parse('0000000000000088', radix: 16),
-    BigInt.parse('0000000080008009', radix: 16),
-    BigInt.parse('000000008000000a', radix: 16),
-    BigInt.parse('000000008000808b', radix: 16),
-    BigInt.parse('800000000000008b', radix: 16),
-    BigInt.parse('8000000000008089', radix: 16),
-    BigInt.parse('8000000000008003', radix: 16),
-    BigInt.parse('8000000000008002', radix: 16),
-    BigInt.parse('8000000000000080', radix: 16),
-    BigInt.parse('000000000000800a', radix: 16),
-    BigInt.parse('800000008000000a', radix: 16),
-    BigInt.parse('8000000080008081', radix: 16),
-    BigInt.parse('8000000000008080', radix: 16),
-    BigInt.parse('0000000080000001', radix: 16),
-    BigInt.parse('8000000080008008', radix: 16),
+  static const List<int> _keccakRndcLo = [
+    0x00000001, 0x00008082, 0x0000808a, 0x80008000,
+    0x0000808b, 0x80000001, 0x80008081, 0x00008009,
+    0x0000008a, 0x00000088, 0x80008009, 0x8000000a,
+    0x8000808b, 0x0000008b, 0x00008089, 0x00008003,
+    0x00008002, 0x00000080, 0x0000800a, 0x8000000a,
+    0x80008081, 0x00008080, 0x80000001, 0x80008008,
   ];
-  static final BigInt _mask64 = BigInt.parse('ffffffffffffffff', radix: 16);
+  static const List<int> _keccakRndcHi = [
+    0x00000000, 0x00000000, 0x80000000, 0x80000000,
+    0x00000000, 0x00000000, 0x80000000, 0x80000000,
+    0x00000000, 0x00000000, 0x00000000, 0x00000000,
+    0x00000000, 0x80000000, 0x80000000, 0x80000000,
+    0x80000000, 0x80000000, 0x00000000, 0x80000000,
+    0x80000000, 0x80000000, 0x00000000, 0x80000000,
+  ];
 
-  static BigInt _rotl64(BigInt x, int n) {
-    final s = n & 63;
-    if (s == 0) return x & _mask64;
-    return ((x << s) | (x >> (64 - s))) & _mask64;
-  }
-
-  static void _keccakF(List<BigInt> st) {
-    final bc = List<BigInt>.filled(5, BigInt.zero);
+  // Zero-allocation 64-bit split-lane Keccak (lo, hi uint32 pairs in st[0..49]).
+  static void _keccakF(Uint32List st, Uint32List bc) {
     for (var round = 0; round < 24; round++) {
       for (var i = 0; i < 5; i++) {
-        bc[i] = st[i] ^ st[i + 5] ^ st[i + 10] ^ st[i + 15] ^ st[i + 20];
+        final p = i * 2;
+        bc[p] = st[p] ^ st[p + 10] ^ st[p + 20] ^ st[p + 30] ^ st[p + 40];
+        bc[p + 1] = st[p + 1] ^ st[p + 11] ^ st[p + 21] ^ st[p + 31] ^ st[p + 41];
       }
       for (var i = 0; i < 5; i++) {
-        final t = bc[(i + 4) % 5] ^ _rotl64(bc[(i + 1) % 5], 1);
-        for (var j = 0; j < 25; j += 5) {
-          st[j + i] = (st[j + i] ^ t) & _mask64;
+        final prev = ((i + 4) % 5) * 2;
+        final next = ((i + 1) % 5) * 2;
+        final nLo = bc[next];
+        final nHi = bc[next + 1];
+        final tLo = bc[prev] ^ ((nLo << 1) | (nHi >>> 31));
+        final tHi = bc[prev + 1] ^ ((nHi << 1) | (nLo >>> 31));
+        for (var j = i * 2; j < 50; j += 10) {
+          st[j] ^= tLo;
+          st[j + 1] ^= tHi;
         }
       }
-      var t = st[1];
+      var tLo = st[2];
+      var tHi = st[3];
       for (var i = 0; i < 24; i++) {
-        final j = _keccakPiln[i];
-        bc[0] = st[j];
-        st[j] = _rotl64(t, _keccakRotc[i]);
-        t = bc[0];
+        final j = _keccakPiln[i] * 2;
+        final bLo = st[j];
+        final bHi = st[j + 1];
+        final s = _keccakRotc[i];
+        if (s < 32) {
+          st[j] = (tLo << s) | (tHi >>> (32 - s));
+          st[j + 1] = (tHi << s) | (tLo >>> (32 - s));
+        } else {
+          final k = s - 32;
+          if (k == 0) {
+            st[j] = tHi;
+            st[j + 1] = tLo;
+          } else {
+            st[j] = (tHi << k) | (tLo >>> (32 - k));
+            st[j + 1] = (tLo << k) | (tHi >>> (32 - k));
+          }
+        }
+        tLo = bLo;
+        tHi = bHi;
       }
-      for (var j = 0; j < 25; j += 5) {
-        for (var i = 0; i < 5; i++) {
+      for (var j = 0; j < 50; j += 10) {
+        for (var i = 0; i < 10; i++) {
           bc[i] = st[j + i];
         }
         for (var i = 0; i < 5; i++) {
-          st[j + i] = (bc[i] ^ ((~bc[(i + 1) % 5]) & bc[(i + 2) % 5])) & _mask64;
+          final i0 = i * 2;
+          final i1 = ((i + 1) % 5) * 2;
+          final i2 = ((i + 2) % 5) * 2;
+          st[j + i0] = bc[i0] ^ ((~bc[i1]) & bc[i2]);
+          st[j + i0 + 1] = bc[i0 + 1] ^ ((~bc[i1 + 1]) & bc[i2 + 1]);
         }
       }
-      st[0] = (st[0] ^ _keccakRndc[round]) & _mask64;
+      st[0] ^= _keccakRndcLo[round];
+      st[1] ^= _keccakRndcHi[round];
     }
   }
 
-  static Uint8List _sha3(Uint8List data, int outLenBytes) {
+  static void _sha3Into(List<int> data, int outLenBytes, Uint8List out, int outOff) {
     final rate = 200 - 2 * outLenBytes;
-    final st = List<BigInt>.filled(25, BigInt.zero);
+    final st = Uint32List(50);
+    final bc = Uint32List(10);
     final block = Uint8List(rate);
+    final rateWords = rate >> 3;
     var offset = 0;
     while (offset + rate <= data.length) {
-      for (var i = 0; i < rate ~/ 8; i++) {
-        st[i] = (st[i] ^ _loadLe64(data, offset + i * 8)) & _mask64;
+      for (var i = 0; i < rateWords; i++) {
+        final b = offset + i * 8;
+        final w = i * 2;
+        st[w] ^= data[b] |
+            (data[b + 1] << 8) |
+            (data[b + 2] << 16) |
+            (data[b + 3] << 24);
+        st[w + 1] ^= data[b + 4] |
+            (data[b + 5] << 8) |
+            (data[b + 6] << 16) |
+            (data[b + 7] << 24);
       }
-      _keccakF(st);
+      _keccakF(st, bc);
       offset += rate;
     }
     final rem = data.length - offset;
-    block.fillRange(0, rate, 0);
-    if (rem > 0) {
-      block.setRange(0, rem, data, offset);
+    for (var i = 0; i < rem; i++) {
+      block[i] = data[offset + i];
     }
     block[rem] ^= 0x06;
     block[rate - 1] ^= 0x80;
-    for (var i = 0; i < rate ~/ 8; i++) {
-      st[i] = (st[i] ^ _loadLe64(block, i * 8)) & _mask64;
+    for (var i = 0; i < rateWords; i++) {
+      final b = i * 8;
+      final w = i * 2;
+      st[w] ^= block[b] |
+          (block[b + 1] << 8) |
+          (block[b + 2] << 16) |
+          (block[b + 3] << 24);
+      st[w + 1] ^= block[b + 4] |
+          (block[b + 5] << 8) |
+          (block[b + 6] << 16) |
+          (block[b + 7] << 24);
     }
-    _keccakF(st);
+    _keccakF(st, bc);
 
-    final out = Uint8List(outLenBytes);
-    for (var i = 0; i < outLenBytes ~/ 8; i++) {
-      _storeLe64(out, i * 8, st[i]);
+    final outWords = outLenBytes >> 3;
+    for (var i = 0; i < outWords; i++) {
+      final w = i * 2;
+      final lo = st[w];
+      final hi = st[w + 1];
+      final b = outOff + i * 8;
+      out[b] = lo & 0xFF;
+      out[b + 1] = (lo >> 8) & 0xFF;
+      out[b + 2] = (lo >> 16) & 0xFF;
+      out[b + 3] = (lo >> 24) & 0xFF;
+      out[b + 4] = hi & 0xFF;
+      out[b + 5] = (hi >> 8) & 0xFF;
+      out[b + 6] = (hi >> 16) & 0xFF;
+      out[b + 7] = (hi >> 24) & 0xFF;
     }
+  }
+
+  static Uint8List _sha3(List<int> data, int outLenBytes) {
+    final out = Uint8List(outLenBytes);
+    _sha3Into(data, outLenBytes, out, 0);
     return out;
   }
 
-  static BigInt _loadLe64(Uint8List buf, int off) {
-    var v = BigInt.zero;
-    for (var i = 7; i >= 0; i--) {
-      v = (v << 8) | BigInt.from(buf[off + i]);
-    }
-    return v;
-  }
-
-  static void _storeLe64(Uint8List buf, int off, BigInt v) {
-    var cur = v;
-    for (var i = 0; i < 8; i++) {
-      buf[off + i] = (cur & BigInt.from(0xff)).toInt();
-      cur >>= 8;
-    }
-  }
-
-  static Uint8List sha3_256(List<int> data) => _sha3(Uint8List.fromList(data), 32);
-  static Uint8List sha3_512(List<int> data) => _sha3(Uint8List.fromList(data), 64);
+  static Uint8List sha3_256(List<int> data) => _sha3(data, 32);
+  static Uint8List sha3_512(List<int> data) => _sha3(data, 64);
 
   static Uint8List hash256(List<int> data) => sha3_256(sha3_256(data));
   static String hash256Hex(List<int> data) => bytesToHex(hash256(data));
@@ -657,9 +688,14 @@ class QuickPayCrypto {
     return nibs;
   }
 
+  static final Uint8List _pqStepTag = Uint8List.fromList(utf8.encode('QP-PQ-STEP'));
+  static final Uint8List _pqOtsTag = Uint8List.fromList(utf8.encode('QP-PQ-OTS'));
+  static final Uint8List _pqNodeTag = Uint8List.fromList(utf8.encode('QP-PQ-NODE'));
+  static final Uint8List _pqLeafTag = Uint8List.fromList(utf8.encode('QP-PQ-LEAF'));
+
   static Uint8List _pqChainStep(Uint8List cur, int leafIdx, int chainIdx, int step) {
     final buf = Uint8List(48);
-    buf.setRange(0, 10, utf8.encode('QP-PQ-STEP'));
+    buf.setRange(0, 10, _pqStepTag);
     _pqWriteLe32(buf, 10, leafIdx);
     buf[14] = chainIdx & 0xFF;
     buf[15] = step & 0xFF;
@@ -669,7 +705,7 @@ class QuickPayCrypto {
 
   static Uint8List _pqOtsSecret(Uint8List privateKey, int leafIdx, int chainIdx) {
     final buf = Uint8List(46);
-    buf.setRange(0, 9, utf8.encode('QP-PQ-OTS'));
+    buf.setRange(0, 9, _pqOtsTag);
     buf.setRange(9, 41, privateKey);
     _pqWriteLe32(buf, 41, leafIdx);
     buf[45] = chainIdx & 0xFF;
@@ -678,35 +714,41 @@ class QuickPayCrypto {
 
   static Uint8List _pqMerkleNode(Uint8List left, Uint8List right) {
     final buf = Uint8List(74);
-    buf.setRange(0, 10, utf8.encode('QP-PQ-NODE'));
+    buf.setRange(0, 10, _pqNodeTag);
     buf.setRange(10, 42, left);
     buf.setRange(42, 74, right);
     return sha3_256(buf);
   }
 
-  static Uint8List _pqLeafHash(Uint8List privateKey, int leafIdx) {
-    final buf = Uint8List(14 + pqWotsChains * 32);
-    buf.setRange(0, 10, utf8.encode('QP-PQ-LEAF'));
-    _pqWriteLe32(buf, 10, leafIdx);
-    var off = 14;
-    for (var c = 0; c < pqWotsChains; c++) {
-      var cur = _pqOtsSecret(privateKey, leafIdx, c);
-      for (var s = 0; s < pqWotsMaxSteps; s++) {
-        cur = _pqChainStep(cur, leafIdx, c, s);
-      }
-      buf.setRange(off, off + 32, cur);
-      off += 32;
-    }
-    return sha3_256(buf);
-  }
-
   static List<Uint8List> _pqBuildMerkleTree(Uint8List privateKey) {
     final nodes = List<Uint8List>.filled(2 * pqLeafCount, Uint8List(32));
+    final otsBuf = Uint8List(46)..setRange(0, 9, _pqOtsTag)..setRange(9, 41, privateKey);
+    final stepBuf = Uint8List(48)..setRange(0, 10, _pqStepTag);
+    final leafBuf = Uint8List(14 + pqWotsChains * 32)..setRange(0, 10, _pqLeafTag);
+    final nodeBuf = Uint8List(74)..setRange(0, 10, _pqNodeTag);
+
     for (var i = 0; i < pqLeafCount; i++) {
-      nodes[pqLeafCount + i] = _pqLeafHash(privateKey, i);
+      _pqWriteLe32(otsBuf, 41, i);
+      _pqWriteLe32(stepBuf, 10, i);
+      _pqWriteLe32(leafBuf, 10, i);
+      var off = 14;
+      for (var c = 0; c < pqWotsChains; c++) {
+        otsBuf[45] = c & 0xFF;
+        _sha3Into(otsBuf, 32, stepBuf, 16);
+        stepBuf[14] = c & 0xFF;
+        for (var s = 0; s < pqWotsMaxSteps; s++) {
+          stepBuf[15] = s & 0xFF;
+          _sha3Into(stepBuf, 32, stepBuf, 16);
+        }
+        leafBuf.setRange(off, off + 32, stepBuf, 16);
+        off += 32;
+      }
+      nodes[pqLeafCount + i] = sha3_256(leafBuf);
     }
     for (var i = pqLeafCount - 1; i >= 1; i--) {
-      nodes[i] = _pqMerkleNode(nodes[2 * i], nodes[2 * i + 1]);
+      nodeBuf.setRange(10, 42, nodes[2 * i]);
+      nodeBuf.setRange(42, 74, nodes[2 * i + 1]);
+      nodes[i] = sha3_256(nodeBuf);
     }
     return nodes;
   }
@@ -726,7 +768,15 @@ class QuickPayCrypto {
     if (privateKey.length != 32) {
       throw ArgumentError('QuickPay PQ private key must be 32 bytes');
     }
-    final idxVal = (leafIdx ?? _pqReadLe32(sha3_256(message), 0)) % pqLeafCount;
+    final int idxVal;
+    if (leafIdx != null) {
+      if (leafIdx < 0 || leafIdx >= pqLeafCount) {
+        throw RangeError.range(leafIdx, 0, pqLeafCount - 1, 'leafIdx');
+      }
+      idxVal = leafIdx;
+    } else {
+      idxVal = _pqReadLe32(sha3_256(message), 0) % pqLeafCount;
+    }
     final nibs = _pqMessageNibbles(message);
     final tree = _pqBuildMerkleTree(privateKey);
 
