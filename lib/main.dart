@@ -154,6 +154,7 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> with WidgetsBinding
   final _qrToCtrl = TextEditingController();
   final _qrAmtCtrl = TextEditingController();
   String _generatedQrPayload = '';
+  PrecomputedQrMatrix? _generatedQrMatrix;
   final _qrInputCtrl = TextEditingController();
 
   final _rpcUrlCtrl = TextEditingController(text: 'http://s4.natbox.io:11152/');
@@ -240,6 +241,7 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> with WidgetsBinding
     if (_selectedAccountIndex >= _store.accounts.length) {
       _selectedAccountIndex = 0;
     }
+    _warmActivePqTree();
 
     if (mounted) {
       setState(() {
@@ -397,10 +399,18 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> with WidgetsBinding
     await prefs.setBool('hide_balance', next);
   }
 
+  void _warmActivePqTree() {
+    final acc = _activeAccount;
+    if (acc != null && !_store.locked && acc.privkeyHex.isNotEmpty) {
+      unawaited(_store.ensurePqTreeCached(acc));
+    }
+  }
+
   Future<void> _selectAccount(int index) async {
     setState(() => _selectedAccountIndex = index);
     final prefs = await SharedPreferences.getInstance();
     await prefs.setInt('selected_account_index', index);
+    _warmActivePqTree();
     await _refreshBalance();
   }
 
@@ -410,6 +420,7 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> with WidgetsBinding
     if (pass == null || pass.isEmpty) return false;
     try {
       await _store.unlock(pass);
+      _warmActivePqTree();
       if (mounted) setState(() {});
       return true;
     } catch (e) {
@@ -845,7 +856,9 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> with WidgetsBinding
         pubkey: acc.pubkeyHex,
       );
       final privBytes = QuickPayCrypto.hexToBytes(acc.privkeyHex);
-      final signedSig = await Isolate.run(() {
+      final cachedTree = _store.getCachedPqTree(acc.pubkeyHex);
+      final signRes = await Isolate.run(() {
+        final tree = isPq ? (cachedTree ?? QuickPayCrypto.buildPqMerkleTreeFlat(privBytes)) : null;
         final workerTx = P2PTxQKH(
           from: tx.from,
           to: tx.to,
@@ -855,10 +868,13 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> with WidgetsBinding
           script: tx.script,
           pubkey: tx.pubkey,
         );
-        workerTx.sign(privBytes, senderLeafIdx: pqLeaf);
-        return workerTx.sig;
+        workerTx.sign(privBytes, senderLeafIdx: pqLeaf, cachedTreeFlat: tree);
+        return (workerTx.sig, cachedTree == null ? tree : null);
       });
-      tx.sig = signedSig;
+      tx.sig = signRes.$1;
+      if (signRes.$2 != null) {
+        await _store.cachePqTree(acc.pubkeyHex, signRes.$2!);
+      }
       if (pqLeaf != null) {
         await _store.recordUsedLeaf(acc.pubkeyHex, pqLeaf);
       }
@@ -894,6 +910,19 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> with WidgetsBinding
     }
   }
 
+  String? _cachedQrFeeEstimate(int weight) {
+    final fees = _overviewInfo['fees'];
+    if (fees is Map && fees['1'] != null && fees['1'] != '-') {
+      final rawFee = fees['1'].toString();
+      if (weight <= 360) return rawFee;
+      final baseUnits = P2PTxQKH.parseUnits(rawFee);
+      final scaledUnits = (baseUnits * BigInt.from(weight) + BigInt.from(359)) ~/ BigInt.from(360);
+      final minUnits = BigInt.from(100) * BigInt.from(weight);
+      return P2PTxQKH.formatUnits(scaledUnits > minUnits ? scaledUnits : minUnits);
+    }
+    return null;
+  }
+
   Future<void> _generateQrPayment() async {
     if (_generatingQr) return;
     if (!await _ensureUnlocked()) return;
@@ -907,9 +936,22 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> with WidgetsBinding
       }
       final fromAddr = _addrFor(acc);
       final isPq = QuickPayCrypto.isPqPubkeyHex(acc.pubkeyHex);
-      final estFee = await _rpc.estimateFee(blocks: 1, weight: isPq ? 9800 : 380);
+      final weight = isPq ? 9800 : 380;
+      final cachedEstFee = _cachedQrFeeEstimate(weight);
+      late final String estFee;
+      late final Map<String, dynamic> addrInfo;
+      if (cachedEstFee != null) {
+        estFee = cachedEstFee;
+        addrInfo = await _rpc.getAddressInfo(fromAddr, page: 1, limit: 1);
+      } else {
+        final results = await Future.wait<dynamic>([
+          _rpc.estimateFee(blocks: 1, weight: weight),
+          _rpc.getAddressInfo(fromAddr, page: 1, limit: 1),
+        ]);
+        estFee = results[0] as String;
+        addrInfo = results[1] as Map<String, dynamic>;
+      }
       final (amt, fee) = _resolveFeeInclusiveAmount(_qrAmtCtrl.text, estFee);
-      final addrInfo = await _rpc.getAddressInfo(fromAddr, page: 1, limit: 1);
       final nextNonce = (addrInfo['nonce'] as num?)?.toInt() ?? _nonce;
       final liveBalStr = (addrInfo['balance'] ?? _balance).toString();
       final liveAvailUnits = P2PTxQKH.parseUnits(liveBalStr);
@@ -939,7 +981,9 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> with WidgetsBinding
         pubkey: acc.pubkeyHex,
       );
       final privBytes = QuickPayCrypto.hexToBytes(acc.privkeyHex);
+      final cachedTree = _store.getCachedPqTree(acc.pubkeyHex);
       final qrResult = await Isolate.run(() {
+        final tree = isPq ? (cachedTree ?? QuickPayCrypto.buildPqMerkleTreeFlat(privBytes)) : null;
         final workerTx = P2PTxQKH(
           from: tx.from,
           to: tx.to,
@@ -949,14 +993,24 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> with WidgetsBinding
           script: tx.script,
           pubkey: tx.pubkey,
         );
-        workerTx.sign(privBytes, senderLeafIdx: pqLeaf);
-        return (workerTx.sig, workerTx.toQrPayload());
+        workerTx.sign(privBytes, senderLeafIdx: pqLeaf, cachedTreeFlat: tree);
+        final payload = workerTx.toQrPayload();
+        final matrix = buildPaymentQrMatrix(workerTx.toQrBarcodeString());
+        return (workerTx.sig, payload, matrix, cachedTree == null ? tree : null);
       });
       tx.sig = qrResult.$1;
+      if (qrResult.$4 != null) {
+        await _store.cachePqTree(acc.pubkeyHex, qrResult.$4!);
+      }
       if (pqLeaf != null) {
         await _store.recordUsedLeaf(acc.pubkeyHex, pqLeaf);
       }
-      if (mounted) setState(() => _generatedQrPayload = qrResult.$2);
+      if (mounted) {
+        setState(() {
+          _generatedQrPayload = qrResult.$2;
+          _generatedQrMatrix = qrResult.$3;
+        });
+      }
     } catch (e) {
       _showSnack('QR Error: $e', error: true);
     } finally {
@@ -1022,7 +1076,11 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> with WidgetsBinding
       }
       final recPrivBytes = QuickPayCrypto.hexToBytes(acc.privkeyHex);
       final recPubHex = acc.pubkeyHex;
-      final counterSig = await Isolate.run(() {
+      final cachedRecTree = _store.getCachedPqTree(recPubHex);
+      final counterRes = await Isolate.run(() {
+        final tree = recPq
+            ? (cachedRecTree ?? QuickPayCrypto.buildPqMerkleTreeFlat(recPrivBytes))
+            : null;
         final workerTx = P2PTxQKH(
           from: tx.from,
           to: tx.to,
@@ -1037,10 +1095,14 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> with WidgetsBinding
           recPrivBytes,
           recPubHex,
           recipientLeafIdx: recLeaf,
+          cachedTreeFlat: tree,
         );
-        return workerTx.sig;
+        return (workerTx.sig, cachedRecTree == null ? tree : null);
       });
-      tx.sig = counterSig;
+      tx.sig = counterRes.$1;
+      if (counterRes.$2 != null) {
+        await _store.cachePqTree(recPubHex, counterRes.$2!);
+      }
       if (recLeaf != null) {
         await _store.recordUsedLeaf(acc.pubkeyHex, recLeaf);
       }
@@ -1411,6 +1473,7 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> with WidgetsBinding
         deductFeeFromAmount: _deductFeeFromAmount,
         onToggleDeductFee: (v) => setState(() => _deductFeeFromAmount = v),
         generatedQrPayload: _generatedQrPayload,
+        generatedQrMatrix: _generatedQrMatrix,
         onGenerateQr: _generateQrPayment,
         onScanCamera: () => _scanQrWithCamera(addressMode: false),
         onAcceptBroadcast: _acceptAndBroadcastQr,

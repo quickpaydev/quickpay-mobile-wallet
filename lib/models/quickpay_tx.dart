@@ -92,12 +92,13 @@ class P2PTxQKH {
 
   String txId() => QuickPayCrypto.hash256HexUtf8(canonicalJson());
 
-  void sign(Uint8List privateKey, {int? senderLeafIdx}) {
+  void sign(Uint8List privateKey, {int? senderLeafIdx, Uint8List? cachedTreeFlat}) {
     if (QuickPayCrypto.isPqPubkeyHex(pubkey)) {
       sig = QuickPayCrypto.signPqSha3(
         privateKey,
         signingPayloadBytes(),
         leafIdx: senderLeafIdx ?? nonce,
+        cachedTreeFlat: cachedTreeFlat,
       );
       return;
     }
@@ -108,6 +109,7 @@ class P2PTxQKH {
     Uint8List recipientPrivKey,
     String recipientPubkeyHex, {
     int? recipientLeafIdx,
+    Uint8List? cachedTreeFlat,
   }) {
     if (!isQrMutual) {
       throw StateError('Transaction is not a 2-party QR mutual payment');
@@ -124,7 +126,12 @@ class P2PTxQKH {
     final aTxId = txId();
     final msg = utf8.encode(aTxId);
     final bSig = QuickPayCrypto.isPqPubkeyHex(recipientPubkeyHex)
-        ? QuickPayCrypto.signPqSha3(recipientPrivKey, msg, leafIdx: recipientLeafIdx)
+        ? QuickPayCrypto.signPqSha3(
+            recipientPrivKey,
+            msg,
+            leafIdx: recipientLeafIdx,
+            cachedTreeFlat: cachedTreeFlat,
+          )
         : QuickPayCrypto.signEd25519Qp(recipientPrivKey, msg);
     sig = '$sig$recipientPubkeyHex$bSig';
   }

@@ -88,54 +88,64 @@ class QuickPayCrypto {
     }
   }
 
-  static void _sha3Into(List<int> data, int outLenBytes, Uint8List out, int outOff) {
+  static void _sha3Into(
+    List<int> data,
+    int outLenBytes,
+    Uint8List out,
+    int outOff, [
+    Uint32List? st,
+    Uint32List? bc,
+    Uint8List? block,
+  ]) {
     final rate = 200 - 2 * outLenBytes;
-    final st = Uint32List(50);
-    final bc = Uint32List(10);
-    final block = Uint8List(rate);
+    final state = st ?? Uint32List(50);
+    if (st != null) state.fillRange(0, 50, 0);
+    final scratch = bc ?? Uint32List(10);
+    final blk = block ?? Uint8List(rate);
     final rateWords = rate >> 3;
     var offset = 0;
     while (offset + rate <= data.length) {
       for (var i = 0; i < rateWords; i++) {
         final b = offset + i * 8;
         final w = i * 2;
-        st[w] ^= data[b] |
+        state[w] ^= data[b] |
             (data[b + 1] << 8) |
             (data[b + 2] << 16) |
             (data[b + 3] << 24);
-        st[w + 1] ^= data[b + 4] |
+        state[w + 1] ^= data[b + 4] |
             (data[b + 5] << 8) |
             (data[b + 6] << 16) |
             (data[b + 7] << 24);
       }
-      _keccakF(st, bc);
+      _keccakF(state, scratch);
       offset += rate;
     }
     final rem = data.length - offset;
+    if (block != null) blk.fillRange(0, rate, 0);
     for (var i = 0; i < rem; i++) {
-      block[i] = data[offset + i];
+      blk[i] = data[offset + i];
     }
-    block[rem] ^= 0x06;
-    block[rate - 1] ^= 0x80;
+    blk[rem] ^= 0x06;
+    blk[rate - 1] ^= 0x80;
     for (var i = 0; i < rateWords; i++) {
       final b = i * 8;
       final w = i * 2;
-      st[w] ^= block[b] |
-          (block[b + 1] << 8) |
-          (block[b + 2] << 16) |
-          (block[b + 3] << 24);
-      st[w + 1] ^= block[b + 4] |
-          (block[b + 5] << 8) |
-          (block[b + 6] << 16) |
-          (block[b + 7] << 24);
+      state[w] ^= blk[b] |
+          (blk[b + 1] << 8) |
+          (blk[b + 2] << 16) |
+          (blk[b + 3] << 24);
+      state[w + 1] ^= blk[b + 4] |
+          (blk[b + 5] << 8) |
+          (blk[b + 6] << 16) |
+          (blk[b + 7] << 24);
     }
-    _keccakF(st, bc);
+    _keccakF(state, scratch);
 
     final outWords = outLenBytes >> 3;
     for (var i = 0; i < outWords; i++) {
       final w = i * 2;
-      final lo = st[w];
-      final hi = st[w + 1];
+      final lo = state[w];
+      final hi = state[w + 1];
       final b = outOff + i * 8;
       out[b] = lo & 0xFF;
       out[b + 1] = (lo >> 8) & 0xFF;
@@ -703,15 +713,6 @@ class QuickPayCrypto {
     return sha3_256(buf);
   }
 
-  static Uint8List _pqOtsSecret(Uint8List privateKey, int leafIdx, int chainIdx) {
-    final buf = Uint8List(46);
-    buf.setRange(0, 9, _pqOtsTag);
-    buf.setRange(9, 41, privateKey);
-    _pqWriteLe32(buf, 41, leafIdx);
-    buf[45] = chainIdx & 0xFF;
-    return sha3_256(buf);
-  }
-
   static Uint8List _pqMerkleNode(Uint8List left, Uint8List right) {
     final buf = Uint8List(74);
     buf.setRange(0, 10, _pqNodeTag);
@@ -720,12 +721,20 @@ class QuickPayCrypto {
     return sha3_256(buf);
   }
 
-  static List<Uint8List> _pqBuildMerkleTree(Uint8List privateKey) {
-    final nodes = List<Uint8List>.filled(2 * pqLeafCount, Uint8List(32));
+  static const int pqTreeFlatBytes = 2 * pqLeafCount * 32; // 8192 bytes
+
+  static Uint8List buildPqMerkleTreeFlat(Uint8List privateKey) {
+    if (privateKey.length != 32) {
+      throw ArgumentError('QuickPay PQ private key must be 32 bytes');
+    }
+    final flat = Uint8List(pqTreeFlatBytes);
     final otsBuf = Uint8List(46)..setRange(0, 9, _pqOtsTag)..setRange(9, 41, privateKey);
     final stepBuf = Uint8List(48)..setRange(0, 10, _pqStepTag);
     final leafBuf = Uint8List(14 + pqWotsChains * 32)..setRange(0, 10, _pqLeafTag);
     final nodeBuf = Uint8List(74)..setRange(0, 10, _pqNodeTag);
+    final st = Uint32List(50);
+    final bc = Uint32List(10);
+    final blk = Uint8List(136);
 
     for (var i = 0; i < pqLeafCount; i++) {
       _pqWriteLe32(otsBuf, 41, i);
@@ -734,37 +743,49 @@ class QuickPayCrypto {
       var off = 14;
       for (var c = 0; c < pqWotsChains; c++) {
         otsBuf[45] = c & 0xFF;
-        _sha3Into(otsBuf, 32, stepBuf, 16);
+        _sha3Into(otsBuf, 32, stepBuf, 16, st, bc, blk);
         stepBuf[14] = c & 0xFF;
         for (var s = 0; s < pqWotsMaxSteps; s++) {
           stepBuf[15] = s & 0xFF;
-          _sha3Into(stepBuf, 32, stepBuf, 16);
+          _sha3Into(stepBuf, 32, stepBuf, 16, st, bc, blk);
         }
         leafBuf.setRange(off, off + 32, stepBuf, 16);
         off += 32;
       }
-      nodes[pqLeafCount + i] = sha3_256(leafBuf);
+      _sha3Into(leafBuf, 32, flat, (pqLeafCount + i) * 32, st, bc, blk);
     }
     for (var i = pqLeafCount - 1; i >= 1; i--) {
-      nodeBuf.setRange(10, 42, nodes[2 * i]);
-      nodeBuf.setRange(42, 74, nodes[2 * i + 1]);
-      nodes[i] = sha3_256(nodeBuf);
+      final lOff = (2 * i) * 32;
+      final rOff = (2 * i + 1) * 32;
+      nodeBuf.setRange(10, 42, flat, lOff);
+      nodeBuf.setRange(42, 74, flat, rOff);
+      _sha3Into(nodeBuf, 32, flat, i * 32, st, bc, blk);
     }
-    return nodes;
+    return flat;
   }
 
   static Uint8List derivePqPublicKey(Uint8List privateKey) {
-    if (privateKey.length != 32) {
-      throw ArgumentError('QuickPay PQ private key must be 32 bytes');
-    }
-    final tree = _pqBuildMerkleTree(privateKey);
+    final flat = buildPqMerkleTreeFlat(privateKey);
     final out = Uint8List(33);
     out[0] = 0x03;
-    out.setRange(1, 33, tree[1]);
+    out.setRange(1, 33, flat, 32);
     return out;
   }
 
-  static String signPqSha3(Uint8List privateKey, List<int> message, {int? leafIdx}) {
+  static (Uint8List pubkey, Uint8List treeFlat) derivePqKeyAndTree(Uint8List privateKey) {
+    final flat = buildPqMerkleTreeFlat(privateKey);
+    final pub = Uint8List(33);
+    pub[0] = 0x03;
+    pub.setRange(1, 33, flat, 32);
+    return (pub, flat);
+  }
+
+  static String signPqSha3(
+    Uint8List privateKey,
+    List<int> message, {
+    int? leafIdx,
+    Uint8List? cachedTreeFlat,
+  }) {
     if (privateKey.length != 32) {
       throw ArgumentError('QuickPay PQ private key must be 32 bytes');
     }
@@ -778,24 +799,38 @@ class QuickPayCrypto {
       idxVal = _pqReadLe32(sha3_256(message), 0) % pqLeafCount;
     }
     final nibs = _pqMessageNibbles(message);
-    final tree = _pqBuildMerkleTree(privateKey);
+    final flat = (cachedTreeFlat != null && cachedTreeFlat.length == pqTreeFlatBytes)
+        ? cachedTreeFlat
+        : buildPqMerkleTreeFlat(privateKey);
 
     final out = Uint8List(4 + pqWotsChains * 32 + pqTreeDepth * 32);
     _pqWriteLe32(out, 0, idxVal);
+
+    final otsBuf = Uint8List(46)..setRange(0, 9, _pqOtsTag)..setRange(9, 41, privateKey);
+    _pqWriteLe32(otsBuf, 41, idxVal);
+    final stepBuf = Uint8List(48)..setRange(0, 10, _pqStepTag);
+    _pqWriteLe32(stepBuf, 10, idxVal);
+    final st = Uint32List(50);
+    final bc = Uint32List(10);
+    final blk = Uint8List(136);
+
     var off = 4;
     for (var c = 0; c < pqWotsChains; c++) {
-      var cur = _pqOtsSecret(privateKey, idxVal, c);
+      otsBuf[45] = c & 0xFF;
+      _sha3Into(otsBuf, 32, stepBuf, 16, st, bc, blk);
+      stepBuf[14] = c & 0xFF;
       for (var s = 0; s < nibs[c]; s++) {
-        cur = _pqChainStep(cur, idxVal, c, s);
+        stepBuf[15] = s & 0xFF;
+        _sha3Into(stepBuf, 32, stepBuf, 16, st, bc, blk);
       }
-      out.setRange(off, off + 32, cur);
+      out.setRange(off, off + 32, stepBuf, 16);
       off += 32;
     }
 
     var nodeIdx = pqLeafCount + idxVal;
     for (var level = 0; level < pqTreeDepth; level++) {
       final sib = nodeIdx ^ 1;
-      out.setRange(off, off + 32, tree[sib]);
+      out.setRange(off, off + 32, flat, sib * 32);
       off += 32;
       nodeIdx >>= 1;
     }

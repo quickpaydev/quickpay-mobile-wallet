@@ -164,5 +164,23 @@ void main() {
     expect(barcode.startsWith('QPQR-R:B'), isTrue);
     final qrCode = buildPaymentQrCode(barcode);
     expect(qrCode.typeNumber, inInclusiveRange(1, 40));
+    final qrMatrix = buildPaymentQrMatrix(barcode);
+    expect(qrMatrix.version, qrCode.typeNumber);
+    expect(qrMatrix.modules.length, qrMatrix.moduleCount * qrMatrix.moduleCount);
+
+    // Cached Merkle tree produces identical WOTS+ signature with zero full-tree rebuild
+    final treeFlat = QuickPayCrypto.buildPqMerkleTreeFlat(privPq);
+    final cachedTx = P2PTxQKH(
+      from: pqAddr,
+      to: bobAddr,
+      amount: '1.00000000',
+      fee: '0.00500000',
+      nonce: 0,
+      script: P2PTxQKH.pqStandardScript,
+      pubkey: pubPqHex,
+    );
+    cachedTx.sign(privPq, senderLeafIdx: 7, cachedTreeFlat: treeFlat);
+    expect(cachedTx.sig, retryTx.sig);
+    expect(cachedTx.verifySignature(), isTrue);
   });
 }

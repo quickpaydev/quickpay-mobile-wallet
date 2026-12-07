@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -53,7 +54,19 @@ const List<int> _qrAlphaMaxCharsLevelL = [
 final RegExp _qrAlphaNumRegex =
     RegExp(r'^[-0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ $%*+./:]+$');
 
-QrCode buildPaymentQrCode(String data) {
+class PrecomputedQrMatrix {
+  final int version;
+  final int moduleCount;
+  final Uint8List modules;
+
+  const PrecomputedQrMatrix({
+    required this.version,
+    required this.moduleCount,
+    required this.modules,
+  });
+}
+
+QrCode _createQrCodeObject(String data) {
   if (_qrAlphaNumRegex.hasMatch(data) && data.length <= _qrAlphaMaxCharsLevelL.last) {
     var version = 40;
     for (var i = 0; i < _qrAlphaMaxCharsLevelL.length; i++) {
@@ -64,16 +77,90 @@ QrCode buildPaymentQrCode(String data) {
     }
     while (version <= 40) {
       try {
-        final qr = QrCode(version, QrErrorCorrectLevel.L)..addAlphaNumeric(data);
-        // Constructing QrImage triggers data/layout validation so capacity mismatches throw here.
-        QrImage(qr);
-        return qr;
+        return QrCode(version, QrErrorCorrectLevel.L)..addAlphaNumeric(data);
       } on InputTooLongException {
         version++;
       }
     }
   }
   return QrCode.fromData(data: data, errorCorrectLevel: QrErrorCorrectLevel.L);
+}
+
+PrecomputedQrMatrix buildPaymentQrMatrix(String data) {
+  final qr = _createQrCodeObject(data);
+  final img = QrImage(qr);
+  final n = img.moduleCount;
+  final modules = Uint8List(n * n);
+  for (var r = 0; r < n; r++) {
+    final rowOff = r * n;
+    for (var c = 0; c < n; c++) {
+      modules[rowOff + c] = img.isDark(r, c) ? 1 : 0;
+    }
+  }
+  return PrecomputedQrMatrix(version: qr.typeNumber, moduleCount: n, modules: modules);
+}
+
+QrCode buildPaymentQrCode(String data) {
+  final qr = _createQrCodeObject(data);
+  QrImage(qr);
+  return qr;
+}
+
+class _PrecomputedQrView extends StatelessWidget {
+  final PrecomputedQrMatrix matrix;
+  final double size;
+
+  const _PrecomputedQrView({required this.matrix, this.size = 256});
+
+  @override
+  Widget build(BuildContext context) {
+    return RepaintBoundary(
+      child: CustomPaint(
+        size: Size.square(size),
+        painter: _PrecomputedQrPainter(matrix),
+      ),
+    );
+  }
+}
+
+class _PrecomputedQrPainter extends CustomPainter {
+  final PrecomputedQrMatrix matrix;
+
+  const _PrecomputedQrPainter(this.matrix);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final n = matrix.moduleCount;
+    if (n <= 0) return;
+    final cell = size.shortestSide / n;
+    final paint = Paint()
+      ..color = Colors.black
+      ..style = PaintingStyle.fill
+      ..isAntiAlias = false;
+
+    final m = matrix.modules;
+    for (var r = 0; r < n; r++) {
+      final rowOff = r * n;
+      final top = r * cell;
+      final bottom = (r + 1) * cell;
+      var c = 0;
+      while (c < n) {
+        if (m[rowOff + c] == 0) {
+          c++;
+          continue;
+        }
+        final start = c;
+        while (c < n && m[rowOff + c] != 0) {
+          c++;
+        }
+        canvas.drawRect(Rect.fromLTRB(start * cell, top, c * cell, bottom), paint);
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _PrecomputedQrPainter oldDelegate) =>
+      !identical(oldDelegate.matrix, matrix);
 }
 
 String _formatUnixTime(dynamic ts) {
@@ -1535,6 +1622,7 @@ class QrPayTabView extends StatefulWidget {
   final bool deductFeeFromAmount;
   final ValueChanged<bool> onToggleDeductFee;
   final String generatedQrPayload;
+  final PrecomputedQrMatrix? generatedQrMatrix;
   final Future<void> Function() onGenerateQr;
   final Future<void> Function() onScanCamera;
   final Future<void> Function() onAcceptBroadcast;
@@ -1552,6 +1640,7 @@ class QrPayTabView extends StatefulWidget {
     required this.deductFeeFromAmount,
     required this.onToggleDeductFee,
     required this.generatedQrPayload,
+    this.generatedQrMatrix,
     required this.onGenerateQr,
     required this.onScanCamera,
     required this.onAcceptBroadcast,
@@ -1567,26 +1656,35 @@ class QrPayTabView extends StatefulWidget {
 class _QrPayTabViewState extends State<QrPayTabView> {
   int _mode = 0; // 0 = Scan / Accept TLV, 1 = Create TLV
   String _cachedPayload = '';
-  QrCode? _cachedQrCode;
+  PrecomputedQrMatrix? _cachedMatrix;
   String? _cachedQrError;
+  String _lastRawIn = '';
+  P2PTxQKH? _cachedParsedPreview;
+  String? _cachedParseError;
 
   void _ensureQrPrepared(String rawPayload) {
-    if (rawPayload.isEmpty) {
-      _cachedPayload = '';
-      _cachedQrCode = null;
+    if (widget.generatedQrMatrix != null) {
+      _cachedPayload = rawPayload;
+      _cachedMatrix = widget.generatedQrMatrix;
       _cachedQrError = null;
       return;
     }
-    if (rawPayload == _cachedPayload && (_cachedQrCode != null || _cachedQrError != null)) {
+    if (rawPayload.isEmpty) {
+      _cachedPayload = '';
+      _cachedMatrix = null;
+      _cachedQrError = null;
+      return;
+    }
+    if (rawPayload == _cachedPayload && (_cachedMatrix != null || _cachedQrError != null)) {
       return;
     }
     _cachedPayload = rawPayload;
     try {
       final barcode = P2PTxQKH.fromQrPayload(rawPayload).toQrBarcodeString();
-      _cachedQrCode = buildPaymentQrCode(barcode);
+      _cachedMatrix = buildPaymentQrMatrix(barcode);
       _cachedQrError = null;
     } catch (e) {
-      _cachedQrCode = null;
+      _cachedMatrix = null;
       _cachedQrError = e.toString();
     }
   }
@@ -1594,16 +1692,24 @@ class _QrPayTabViewState extends State<QrPayTabView> {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    P2PTxQKH? parsedPreview;
-    String? parseError;
     final rawIn = widget.qrInputCtrl.text.trim();
-    if (rawIn.isNotEmpty) {
-      try {
-        parsedPreview = P2PTxQKH.fromQrPayload(rawIn);
-      } catch (e) {
-        parseError = e.toString();
+    if (rawIn != _lastRawIn) {
+      _lastRawIn = rawIn;
+      if (rawIn.isEmpty) {
+        _cachedParsedPreview = null;
+        _cachedParseError = null;
+      } else {
+        try {
+          _cachedParsedPreview = P2PTxQKH.fromQrPayload(rawIn);
+          _cachedParseError = null;
+        } catch (e) {
+          _cachedParsedPreview = null;
+          _cachedParseError = e.toString();
+        }
       }
     }
+    final parsedPreview = _cachedParsedPreview;
+    final parseError = _cachedParseError;
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
@@ -2003,18 +2109,10 @@ class _QrPayTabViewState extends State<QrPayTabView> {
                                       ],
                                     ),
                                     padding: const EdgeInsets.all(14),
-                                    child: _cachedQrCode != null
-                                        ? QrImageView.withQr(
-                                            qr: _cachedQrCode!,
+                                    child: _cachedMatrix != null
+                                        ? _PrecomputedQrView(
+                                            matrix: _cachedMatrix!,
                                             size: 256,
-                                            errorStateBuilder: (_, err) => SizedBox(
-                                              width: 256,
-                                              child: Text(
-                                                'QR unavailable ($err). Use Copy Payment Code below.',
-                                                style: const TextStyle(color: Colors.black87, fontSize: 12),
-                                                textAlign: TextAlign.center,
-                                              ),
-                                            ),
                                           )
                                         : SizedBox(
                                             width: 256,
