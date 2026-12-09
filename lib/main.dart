@@ -829,9 +829,11 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> with WidgetsBinding
     final fromAddr = _addrFor(acc);
     try {
       final ov = await _rpc.getNetworkOverview();
-      final qplActive = ov['qpl_active'] == true;
       final qplHeight = (ov['qpl_activation_height'] as num?)?.toInt() ?? 22450;
       final curHeight = (ov['height'] as num?)?.toInt() ?? _chainHeight;
+      final qplActive = ov.containsKey('qpl_active')
+          ? (ov['qpl_active'] == true)
+          : (curHeight >= qplHeight);
       if (!qplActive) {
         if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(
