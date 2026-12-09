@@ -327,6 +327,26 @@ class WalletStore {
     accounts[index].label = newLabel.trim();
   }
 
+  Future<void> rotateAccountKeys(
+    String address,
+    String newPubkeyHex,
+    String newPrivkeyHex, {
+    Uint8List? cachedTreeFlat,
+  }) async {
+    final idx = accounts.indexWhere((a) => a.address == address);
+    if (idx < 0) return;
+    final old = accounts[idx];
+    accounts[idx] = WalletAccount(
+      label: old.label,
+      address: old.address,
+      pubkeyHex: newPubkeyHex,
+      privkeyHex: newPrivkeyHex,
+    );
+    if (cachedTreeFlat != null) {
+      await cachePqTree(newPubkeyHex, cachedTreeFlat);
+    }
+  }
+
   WalletAccount importPrivateKey(String privHex, {String label = '', bool quantumPq = true}) {
     final priv = QuickPayCrypto.hexToBytes(privHex);
     if (priv.length != 32 || priv.every((b) => b == 0)) {

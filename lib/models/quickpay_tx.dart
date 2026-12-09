@@ -6,6 +6,7 @@ class P2PTxQKH {
   static const String qrMutualScript = '515201';
   static const String standardScript = '76a91400';
   static const String pqStandardScript = '76a91403';
+  static const String qplUpgradeScript = '76a91451';
 
   final String from;
   final String to;

@@ -214,6 +214,7 @@ class HomeDashboardView extends StatelessWidget {
   final VoidCallback onOpenImportKey;
   final VoidCallback onRenameActiveAccount;
   final VoidCallback? onSweepAndRotate;
+  final VoidCallback? onOpenLeafRefill;
   final ValueChanged<String> onCopy;
   final ValueChanged<Map<String, dynamic>> onInspectTx;
 
@@ -249,6 +250,7 @@ class HomeDashboardView extends StatelessWidget {
     required this.onOpenImportKey,
     required this.onRenameActiveAccount,
     this.onSweepAndRotate,
+    this.onOpenLeafRefill,
     required this.onCopy,
     required this.onInspectTx,
   });
@@ -478,6 +480,12 @@ class HomeDashboardView extends StatelessWidget {
                 label: 'Account',
                 color: const Color(0xFFEC4899),
                 onTap: onOpenAccount,
+              ),
+              _ServiceTile(
+                icon: Icons.local_gas_station_rounded,
+                label: 'Leaf Refill',
+                color: const Color(0xFFF59E0B),
+                onTap: onOpenLeafRefill ?? onOpenAccount,
               ),
             ],
           ),

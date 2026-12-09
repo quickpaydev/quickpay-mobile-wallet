@@ -822,6 +822,171 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> with WidgetsBinding
     return leaf;
   }
 
+  Future<void> _openLeafRefillDialog() async {
+    if (!await _ensureUnlocked()) return;
+    final acc = _activeAccount;
+    if (acc == null) return;
+    final fromAddr = _addrFor(acc);
+    try {
+      final ov = await _rpc.getNetworkOverview();
+      final qplActive = ov['qpl_active'] == true;
+      final qplHeight = (ov['qpl_activation_height'] as num?)?.toInt() ?? 22450;
+      final curHeight = (ov['height'] as num?)?.toInt() ?? _chainHeight;
+      if (!qplActive) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('QPL-Upgrade activates at height #$qplHeight (current #$curHeight)'),
+          ),
+        );
+        return;
+      }
+
+      final addrInfo = await _rpc.getAddressInfo(fromAddr, page: 1, limit: 50);
+      final epoch = (addrInfo['pq_epoch'] as num?)?.toInt() ?? 0;
+      final chainLeaves = (addrInfo['used_pq_leaves'] as List? ?? [])
+          .whereType<num>()
+          .map((e) => e.toInt())
+          .toList();
+      if (chainLeaves.length < 13) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Leaf Refill requires at least 10% (13/128) leaves used on-chain (${chainLeaves.length}/128 used).',
+            ),
+          ),
+        );
+        return;
+      }
+
+      final txs = (addrInfo['transactions'] as List? ?? [])
+          .map((e) => Map<String, dynamic>.from(e as Map))
+          .toList();
+      String? refTxid;
+      for (final t in txs) {
+        final confs = (t['confirmations'] as num?)?.toInt() ?? 0;
+        final dir = t['direction']?.toString() ?? '';
+        final to = t['to']?.toString() ?? '';
+        if (confs > 0 && (dir == 'coinbase' || dir == 'receive' || to == fromAddr)) {
+          final cand = t['tx_id']?.toString() ?? '';
+          if (cand.length == 64) {
+            refTxid = cand;
+            break;
+          }
+        }
+      }
+      if (refTxid == null) {
+        throw StateError('No confirmed incoming or coinbase txid available for QPL-Upgrade reference.');
+      }
+
+      final liveBalStr = (addrInfo['balance'] ?? _balance).toString();
+      final liveAvail = P2PTxQKH.parseUnits(liveBalStr);
+      final costUnits = P2PTxQKH.parseUnits('256.00000000');
+      final feeUnits = BigInt.from(100) * BigInt.from(5200);
+      if (liveAvail < costUnits + feeUnits) {
+        throw FormatException(
+          'Insufficient balance for Leaf Refill (need 256.00000000 $_unit + fee, have $liveBalStr $_unit)',
+        );
+      }
+      if (!mounted) return;
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Row(
+            children: [
+              Icon(Icons.local_gas_station_rounded, color: Color(0xFFF59E0B)),
+              SizedBox(width: 8),
+              Text('QPL-Upgrade: Leaf Refill'),
+            ],
+          ),
+          content: Text(
+            'Refill $fromAddr back to 128 fresh WOTS+ leaves (Epoch $epoch -> ${epoch + 1})?\n\n'
+            '• Cost: 256.00000000 $_unit (credited immediately to block miner)\n'
+            '• Remaining old leaves will be burned\n'
+            '• Same QKH address preserved',
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Refill 128 Leaves')),
+          ],
+        ),
+      );
+      if (confirmed != true) return;
+
+      setState(() => _sendingTx = true);
+      final pqLeaf = await _allocatePqLeaf(acc.pubkeyHex, addrInfo, false);
+      if (pqLeaf == null) {
+        throw StateError('No unused WOTS+ leaf available to sign QPL-Upgrade.');
+      }
+      final newPriv = QuickPayCrypto.generatePrivateKey();
+      final derived = await deriveAccountKeyInIsolate(newPriv, true);
+      final newPubHex = QuickPayCrypto.bytesToHex(derived.$1);
+      final newPrivHex = QuickPayCrypto.bytesToHex(newPriv);
+      final toField = QuickPayCrypto.buildQplUpgradeToField(
+        networkVersion: _versionTag,
+        fromAddr: fromAddr,
+        currentPubkeyHex: acc.pubkeyHex,
+        epoch: epoch,
+        newPubkeyHex: newPubHex,
+        refTxid: refTxid,
+      );
+      final nextNonce = (addrInfo['nonce'] as num?)?.toInt() ?? _nonce;
+      final feeStr = P2PTxQKH.formatUnits(feeUnits);
+      final tx = P2PTxQKH(
+        from: fromAddr,
+        to: toField,
+        amount: '256.00000000',
+        fee: feeStr,
+        nonce: nextNonce,
+        script: P2PTxQKH.qplUpgradeScript,
+        pubkey: acc.pubkeyHex,
+      );
+      final privBytes = QuickPayCrypto.hexToBytes(acc.privkeyHex);
+      final cachedTree = _store.getCachedPqTree(acc.pubkeyHex);
+      final signRes = await signStandardTxInIsolate(
+        from: tx.from,
+        to: tx.to,
+        amount: tx.amount,
+        fee: tx.fee,
+        nonce: tx.nonce,
+        script: tx.script,
+        pubkey: tx.pubkey,
+        privBytes: privBytes,
+        isPq: true,
+        pqLeaf: pqLeaf,
+        cachedTree: cachedTree,
+      );
+      tx.sig = signRes.$1;
+      final txid = await _rpc.sendRawTransaction(tx, versionTag: _versionTag, p2pPort: _p2pPort);
+      await _store.rotateAccountKeys(acc.address, newPubHex, newPrivHex, cachedTreeFlat: derived.$2);
+      await _store.save();
+      await _refreshBalance();
+      if (mounted) {
+        await showPaymentResultSplash(
+          context,
+          success: true,
+          title: 'Leaf Refill Complete',
+          subtitle: 'QPL-Upgrade broadcast! 128 fresh WOTS+ leaves activated for Epoch ${epoch + 1}.',
+          amount: '256.00000000',
+          fee: feeStr,
+          toAddress: 'Miner (QPL-Upgrade)',
+          txId: txid,
+          currencyUnit: _unit,
+          onCopyTxId: (id) => _copyText(id, 'TX ID copied'),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Leaf Refill failed: $e'), backgroundColor: Colors.redAccent),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _sendingTx = false);
+    }
+  }
+
   Future<void> _sweepAndRotateAddress() async {
     if (!await _ensureUnlocked()) return;
     final acc = _activeAccount;
@@ -1536,6 +1701,7 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> with WidgetsBinding
         onOpenImportKey: _importPrivateKeyDialog,
         onRenameActiveAccount: () => _renameAccountDialog(_selectedAccountIndex),
         onSweepAndRotate: _sweepAndRotateAddress,
+        onOpenLeafRefill: _openLeafRefillDialog,
         onCopy: (addr) => _copyText(addr, 'Address copied'),
         onInspectTx: _inspectTx,
       ),
