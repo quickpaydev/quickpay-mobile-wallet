@@ -862,19 +862,25 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> with WidgetsBinding
         return;
       }
 
-      final txs = (addrInfo['transactions'] as List? ?? [])
-          .map((e) => Map<String, dynamic>.from(e as Map))
-          .toList();
       String? refTxid;
-      for (final t in txs) {
-        final confs = (t['confirmations'] as num?)?.toInt() ?? 0;
-        final dir = t['direction']?.toString() ?? '';
-        final to = t['to']?.toString() ?? '';
-        if (confs > 0 && (dir == 'coinbase' || dir == 'receive' || to == fromAddr)) {
-          final cand = t['tx_id']?.toString() ?? '';
-          if (cand.length == 64) {
-            refTxid = cand;
-            break;
+      final rpcRef = addrInfo['qpl_ref_txid']?.toString() ?? '';
+      if (rpcRef.length == 64) {
+        refTxid = rpcRef;
+      }
+      if (refTxid == null) {
+        final txs = (addrInfo['transactions'] as List? ?? [])
+            .map((e) => Map<String, dynamic>.from(e as Map))
+            .toList();
+        for (final t in txs) {
+          final confs = (t['confirmations'] as num?)?.toInt() ?? 0;
+          final dir = t['direction']?.toString() ?? '';
+          final to = t['to']?.toString() ?? '';
+          if (confs > 0 && (dir == 'coinbase' || dir == 'receive' || to == fromAddr)) {
+            final cand = t['tx_id']?.toString() ?? '';
+            if (cand.length == 64) {
+              refTxid = cand;
+              break;
+            }
           }
         }
       }
