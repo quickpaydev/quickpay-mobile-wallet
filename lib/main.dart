@@ -892,27 +892,12 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> with WidgetsBinding
         );
       }
       if (!mounted) return;
-      final confirmed = await showDialog<bool>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Row(
-            children: [
-              Icon(Icons.local_gas_station_rounded, color: Color(0xFFF59E0B)),
-              SizedBox(width: 8),
-              Text('QPL-Upgrade: Leaf Refill'),
-            ],
-          ),
-          content: Text(
-            'Refill $fromAddr back to 128 fresh WOTS+ leaves (Epoch $epoch -> ${epoch + 1})?\n\n'
-            '• Cost: 256.00000000 $_unit (credited immediately to block miner)\n'
-            '• Remaining old leaves will be burned\n'
-            '• Same QKH address preserved',
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Refill 128 Leaves')),
-          ],
-        ),
+      final confirmed = await showLeafRefillDialog(
+        context,
+        address: fromAddr,
+        epoch: epoch,
+        usedLeaves: chainLeaves.length,
+        unit: _unit,
       );
       if (confirmed != true) return;
 

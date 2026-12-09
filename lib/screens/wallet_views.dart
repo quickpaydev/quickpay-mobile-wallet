@@ -2960,3 +2960,265 @@ class _CopyableDetailRow extends StatelessWidget {
     );
   }
 }
+
+Future<bool?> showLeafRefillDialog(
+  BuildContext context, {
+  required String address,
+  required int epoch,
+  required int usedLeaves,
+  required String unit,
+}) {
+  return showDialog<bool>(
+    context: context,
+    barrierDismissible: true,
+    builder: (_) => _LeafRefillDialog(
+      address: address,
+      epoch: epoch,
+      usedLeaves: usedLeaves,
+      unit: unit,
+    ),
+  );
+}
+
+class _LeafRefillDialog extends StatefulWidget {
+  final String address;
+  final int epoch;
+  final int usedLeaves;
+  final String unit;
+
+  const _LeafRefillDialog({
+    required this.address,
+    required this.epoch,
+    required this.usedLeaves,
+    required this.unit,
+  });
+
+  @override
+  State<_LeafRefillDialog> createState() => _LeafRefillDialogState();
+}
+
+class _LeafRefillDialogState extends State<_LeafRefillDialog>
+    with TickerProviderStateMixin {
+  late final AnimationController _pulseCtrl;
+  late final AnimationController _fillCtrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _pulseCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1400),
+    )..repeat(reverse: true);
+    _fillCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1600),
+    )..repeat(reverse: false);
+  }
+
+  @override
+  void dispose() {
+    _pulseCtrl.dispose();
+    _fillCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final rem = (128 - widget.usedLeaves).clamp(0, 128);
+    return Dialog(
+      backgroundColor: const Color(0xFF0F172A),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(24),
+        side: BorderSide(color: const Color(0xFFF59E0B).withValues(alpha: 0.4)),
+      ),
+      insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(20, 22, 20, 18),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Center(
+              child: AnimatedBuilder(
+                animation: _pulseCtrl,
+                builder: (context, child) {
+                  final t = _pulseCtrl.value;
+                  return Container(
+                    width: 82,
+                    height: 82,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      gradient: RadialGradient(
+                        colors: [
+                          const Color(0xFFF59E0B).withValues(alpha: 0.25 + 0.2 * t),
+                          const Color(0xFF10B981).withValues(alpha: 0.08 + 0.1 * t),
+                          Colors.transparent,
+                        ],
+                      ),
+                      border: Border.all(
+                        color: const Color(0xFFF59E0B).withValues(alpha: 0.45 + 0.35 * t),
+                        width: 1.8,
+                      ),
+                    ),
+                    child: Transform.scale(
+                      scale: 0.96 + 0.08 * t,
+                      child: const Icon(
+                        Icons.local_gas_station_rounded,
+                        size: 38,
+                        color: Color(0xFFFBBF24),
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+            const SizedBox(height: 12),
+            Center(
+              child: AnimatedBuilder(
+                animation: _pulseCtrl,
+                builder: (context, _) => Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF10B981).withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(
+                      color: const Color(0xFF10B981).withValues(alpha: 0.5),
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        width: 7,
+                        height: 7,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: const Color(0xFF34D399)
+                              .withValues(alpha: 0.45 + 0.55 * _pulseCtrl.value),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      const Text(
+                        'GAS STATION · READY TO FILL',
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: 0.6,
+                          color: Color(0xFF34D399),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 10),
+            const Text(
+              'QPL-Upgrade: Leaf Refill',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 19,
+                fontWeight: FontWeight.w800,
+                color: Colors.white,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'Refill 128 fresh WOTS+ leaves (Epoch ${widget.epoch} → ${widget.epoch + 1})',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 12.5, color: cs.onSurfaceVariant),
+            ),
+            const SizedBox(height: 14),
+            AnimatedBuilder(
+              animation: _fillCtrl,
+              builder: (context, _) {
+                final startFrac = (rem / 128.0).clamp(0.05, 0.9);
+                final curFrac = startFrac + (1.0 - startFrac) * Curves.easeInOut.transform(_fillCtrl.value);
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          'Current: $rem / 128',
+                          style: const TextStyle(fontSize: 11.5, color: Color(0xFFF59E0B), fontWeight: FontWeight.w600),
+                        ),
+                        const Text(
+                          'Refilled: 128 / 128',
+                          style: TextStyle(fontSize: 11.5, color: Color(0xFF34D399), fontWeight: FontWeight.w700),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(999),
+                      child: LinearProgressIndicator(
+                        value: curFrac,
+                        minHeight: 8,
+                        backgroundColor: const Color(0xFF1E293B),
+                        valueColor: const AlwaysStoppedAnimation<Color>(Color(0xFFF59E0B)),
+                      ),
+                    ),
+                  ],
+                );
+              },
+            ),
+            const SizedBox(height: 14),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: const Color(0xFF1E293B).withValues(alpha: 0.65),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: const Color(0xFF334155)),
+              ),
+              child: Column(
+                children: [
+                  _InfoRow(label: 'Address', value: _shortAddr(widget.address)),
+                  const Divider(height: 12),
+                  _InfoRow(label: 'Upgrade Cost', value: '256.00000000 ${widget.unit}'),
+                  const Divider(height: 12),
+                  const _InfoRow(label: 'Miner Credit', value: 'Immediate Spendable'),
+                  const Divider(height: 12),
+                  const _InfoRow(label: 'Old Leaves', value: 'Burned (128 Fresh)'),
+                ],
+              ),
+            ),
+            const SizedBox(height: 16),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton(
+                    onPressed: () => Navigator.pop(context, false),
+                    style: OutlinedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                    ),
+                    child: const Text('Cancel'),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  flex: 2,
+                  child: FilledButton.icon(
+                    onPressed: () => Navigator.pop(context, true),
+                    icon: const Icon(Icons.local_gas_station_rounded, size: 18),
+                    label: const Text('Refill 128 Leaves'),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: const Color(0xFFF59E0B),
+                      foregroundColor: const Color(0xFF0F172A),
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      textStyle: const TextStyle(fontWeight: FontWeight.w800),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
