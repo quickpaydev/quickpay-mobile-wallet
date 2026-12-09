@@ -133,6 +133,7 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> with WidgetsBinding
   String _immature = '0.00000000';
   BigInt _pendingDeltaUnits = BigInt.zero;
   int _nonce = 0;
+  int _remainingPqLeaves = QuickPayCrypto.pqLeafCount;
   int _chainHeight = 0;
   String _networkName = 'testnet';
   String _selectedNetwork = 'testnet';
@@ -360,6 +361,14 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> with WidgetsBinding
         _balance = P2PTxQKH.formatFixed8(addrData!['balance']?.toString() ?? '0');
         _immature = P2PTxQKH.formatFixed8(addrData!['immature_balance']?.toString() ?? '0');
         _nonce = (addrData!['nonce'] as num?)?.toInt() ?? 0;
+        final chainLeaves = addrData!['used_pq_leaves'];
+        if (chainLeaves is List) {
+          await _store.mergeUsedLeaves(
+            acc.pubkeyHex,
+            chainLeaves.whereType<num>().map((n) => n.toInt()),
+          );
+        }
+        _remainingPqLeaves = await _store.remainingLeavesCount(acc.pubkeyHex);
         _txs = txList;
         _pendingDeltaUnits = _computePendingDeltaUnits(txList);
         _processTxNotifications(_addrFor(acc), txList);
@@ -793,7 +802,11 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> with WidgetsBinding
     return (P2PTxQKH.formatUnits(sendUnits), P2PTxQKH.formatUnits(feeUnits));
   }
 
-  Future<int?> _allocatePqLeaf(String pubkeyHex, [Map<String, dynamic>? addrInfo]) async {
+  Future<int?> _allocatePqLeaf(
+    String pubkeyHex, [
+    Map<String, dynamic>? addrInfo,
+    bool reserveLastForSweep = true,
+  ]) async {
     final chainLeaves = addrInfo?['used_pq_leaves'];
     if (chainLeaves is List) {
       await _store.mergeUsedLeaves(
@@ -801,7 +814,93 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> with WidgetsBinding
         chainLeaves.whereType<num>().map((n) => n.toInt()),
       );
     }
-    return _store.nextUnusedLeaf(pubkeyHex);
+    final leaf = await _store.nextUnusedLeaf(
+      pubkeyHex,
+      reserveLastForSweep: reserveLastForSweep,
+    );
+    _remainingPqLeaves = await _store.remainingLeavesCount(pubkeyHex);
+    return leaf;
+  }
+
+  Future<void> _sweepAndRotateAddress() async {
+    if (!await _ensureUnlocked()) return;
+    final acc = _activeAccount;
+    if (acc == null) return;
+    setState(() => _sendingTx = true);
+    try {
+      final fromAddr = _addrFor(acc);
+      final addrInfo = await _rpc.getAddressInfo(fromAddr, page: 1, limit: 1);
+      final nextNonce = (addrInfo['nonce'] as num?)?.toInt() ?? _nonce;
+      final liveBalStr = (addrInfo['balance'] ?? _balance).toString();
+      final liveAvailUnits = P2PTxQKH.parseUnits(liveBalStr);
+      final isPq = QuickPayCrypto.isPqPubkeyHex(acc.pubkeyHex);
+      final estWeight = isPq ? 5000 : 380;
+      final feeUnits = BigInt.from(100) * BigInt.from(estWeight);
+      if (liveAvailUnits <= feeUnits) {
+        throw FormatException('Spendable balance ($liveBalStr $_unit) does not cover sweep fee.');
+      }
+      int? pqLeaf;
+      if (isPq) {
+        pqLeaf = await _allocatePqLeaf(acc.pubkeyHex, addrInfo, false);
+        if (pqLeaf == null) {
+          throw StateError('All ${QuickPayCrypto.pqLeafCount} WOTS+ leaves are exhausted for this key.');
+        }
+      }
+      final newAcc = await _store.createNewAccountAsync(label: 'Rotated Account', quantumPq: true);
+      final toAddr = _addrFor(newAcc);
+      final sweepUnits = liveAvailUnits - feeUnits;
+      final amtStr = P2PTxQKH.formatUnits(sweepUnits);
+      final feeStr = P2PTxQKH.formatUnits(feeUnits);
+      final scriptStr = isPq ? P2PTxQKH.pqStandardScript : P2PTxQKH.standardScript;
+      final tx = P2PTxQKH(
+        from: fromAddr,
+        to: toAddr,
+        amount: amtStr,
+        fee: feeStr,
+        nonce: nextNonce,
+        script: scriptStr,
+        pubkey: acc.pubkeyHex,
+      );
+      final privBytes = QuickPayCrypto.hexToBytes(acc.privkeyHex);
+      final cachedTree = _store.getCachedPqTree(acc.pubkeyHex);
+      final signRes = await signStandardTxInIsolate(
+        from: tx.from,
+        to: tx.to,
+        amount: tx.amount,
+        fee: tx.fee,
+        nonce: tx.nonce,
+        script: tx.script,
+        pubkey: tx.pubkey,
+        privBytes: privBytes,
+        isPq: isPq,
+        pqLeaf: pqLeaf,
+        cachedTree: cachedTree,
+      );
+      tx.sig = signRes.$1;
+      if (signRes.$2 != null) {
+        await _store.cachePqTree(acc.pubkeyHex, signRes.$2!);
+      }
+      if (isPq && pqLeaf != null) {
+        await _store.recordUsedLeaf(acc.pubkeyHex, pqLeaf);
+      }
+      await _rpc.sendRawTransaction(tx, versionTag: _versionTag, p2pPort: _p2pPort);
+      final newIdx = _store.accounts.indexWhere((a) => a.pubkeyHex == newAcc.pubkeyHex);
+      if (newIdx >= 0) _selectedAccountIndex = newIdx;
+      await _refreshBalance();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Swept $amtStr $_unit to rotated address')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Sweep failed: $e'), backgroundColor: Colors.redAccent),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _sendingTx = false);
+    }
   }
 
   Future<bool> _sendStandardTx() async {
@@ -836,10 +935,13 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> with WidgetsBinding
 
       int? pqLeaf;
       if (isPq) {
-        pqLeaf = await _allocatePqLeaf(acc.pubkeyHex, addrInfo);
+        pqLeaf = await _allocatePqLeaf(acc.pubkeyHex, addrInfo, true);
         if (pqLeaf == null) {
+          final hasSweepLeaf = await _store.nextUnusedLeaf(acc.pubkeyHex, reserveLastForSweep: false) != null;
           throw StateError(
-            'All ${QuickPayCrypto.pqLeafCount} WOTS+ one-time leaves for this key are exhausted. Create a new quantum address.',
+            hasSweepLeaf
+                ? 'Only the reserved sweep leaf (#127) remains. Use Sweep & Rotate to move your funds to a fresh address.'
+                : 'All ${QuickPayCrypto.pqLeafCount} WOTS+ one-time leaves for this key are exhausted. Create a new quantum address.',
           );
         }
       }
@@ -962,10 +1064,13 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> with WidgetsBinding
 
       int? pqLeaf;
       if (isPq) {
-        pqLeaf = await _allocatePqLeaf(acc.pubkeyHex, addrInfo);
+        pqLeaf = await _allocatePqLeaf(acc.pubkeyHex, addrInfo, true);
         if (pqLeaf == null) {
+          final hasSweepLeaf = await _store.nextUnusedLeaf(acc.pubkeyHex, reserveLastForSweep: false) != null;
           throw StateError(
-            'All ${QuickPayCrypto.pqLeafCount} WOTS+ one-time leaves for this key are exhausted. Create a new quantum address.',
+            hasSweepLeaf
+                ? 'Only the reserved sweep leaf (#127) remains. Use Sweep & Rotate to move your funds to a fresh address.'
+                : 'All ${QuickPayCrypto.pqLeafCount} WOTS+ one-time leaves for this key are exhausted. Create a new quantum address.',
           );
         }
       }
@@ -1409,6 +1514,7 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> with WidgetsBinding
         immatureBalance: _immature,
         pendingDeltaUnits: _pendingDeltaUnits,
         nonce: _nonce,
+        remainingPqLeaves: _remainingPqLeaves,
         chainHeight: _chainHeight,
         networkName: _networkName,
         currencyUnit: _unit,
@@ -1429,6 +1535,7 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> with WidgetsBinding
         onOpenAccount: () => _goToTab(4),
         onOpenImportKey: _importPrivateKeyDialog,
         onRenameActiveAccount: () => _renameAccountDialog(_selectedAccountIndex),
+        onSweepAndRotate: _sweepAndRotateAddress,
         onCopy: (addr) => _copyText(addr, 'Address copied'),
         onInspectTx: _inspectTx,
       ),

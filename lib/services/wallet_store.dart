@@ -483,9 +483,21 @@ class WalletStore {
     await prefs.setString(_usedLeavesKey, jsonEncode(map));
   }
 
-  Future<int?> nextUnusedLeaf(String pubkeyHex) async {
+  Future<int> remainingLeavesCount(String pubkeyHex) async {
     final used = await usedLeavesFor(pubkeyHex);
-    for (var i = 0; i < QuickPayCrypto.pqLeafCount; i++) {
+    final rem = QuickPayCrypto.pqLeafCount - used.length;
+    return rem > 0 ? rem : 0;
+  }
+
+  Future<int?> nextUnusedLeaf(
+    String pubkeyHex, {
+    bool reserveLastForSweep = true,
+  }) async {
+    final used = await usedLeavesFor(pubkeyHex);
+    final limit = (reserveLastForSweep && QuickPayCrypto.pqLeafCount > 1)
+        ? (QuickPayCrypto.pqLeafCount - 1)
+        : QuickPayCrypto.pqLeafCount;
+    for (var i = 0; i < limit; i++) {
       if (!used.contains(i)) return i;
     }
     return null;

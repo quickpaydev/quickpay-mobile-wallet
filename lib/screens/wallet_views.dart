@@ -192,6 +192,7 @@ class HomeDashboardView extends StatelessWidget {
   final String immatureBalance;
   final BigInt pendingDeltaUnits;
   final int nonce;
+  final int remainingPqLeaves;
   final int chainHeight;
   final String networkName;
   final String currencyUnit;
@@ -212,6 +213,7 @@ class HomeDashboardView extends StatelessWidget {
   final VoidCallback onOpenAccount;
   final VoidCallback onOpenImportKey;
   final VoidCallback onRenameActiveAccount;
+  final VoidCallback? onSweepAndRotate;
   final ValueChanged<String> onCopy;
   final ValueChanged<Map<String, dynamic>> onInspectTx;
 
@@ -225,6 +227,7 @@ class HomeDashboardView extends StatelessWidget {
     required this.immatureBalance,
     required this.pendingDeltaUnits,
     required this.nonce,
+    this.remainingPqLeaves = 128,
     required this.chainHeight,
     required this.networkName,
     this.currencyUnit = 'QP',
@@ -245,6 +248,7 @@ class HomeDashboardView extends StatelessWidget {
     required this.onOpenAccount,
     required this.onOpenImportKey,
     required this.onRenameActiveAccount,
+    this.onSweepAndRotate,
     required this.onCopy,
     required this.onInspectTx,
   });
@@ -365,7 +369,66 @@ class HomeDashboardView extends StatelessWidget {
             'QuickPay Services',
             style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 14),
+          if (acc != null) ...[
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              decoration: BoxDecoration(
+                color: remainingPqLeaves <= 5
+                    ? const Color(0xFF7F1D1D).withValues(alpha: 0.22)
+                    : (remainingPqLeaves <= 20
+                        ? const Color(0xFF78350F).withValues(alpha: 0.22)
+                        : cs.surfaceContainerHighest.withValues(alpha: 0.45)),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(
+                  color: remainingPqLeaves <= 5
+                      ? const Color(0xFFEF4444)
+                      : (remainingPqLeaves <= 20
+                          ? const Color(0xFFF59E0B)
+                          : cs.outlineVariant.withValues(alpha: 0.5)),
+                ),
+              ),
+              child: Row(
+                children: [
+                  Icon(
+                    remainingPqLeaves <= 20 ? Icons.warning_amber_rounded : Icons.verified_user_outlined,
+                    size: 20,
+                    color: remainingPqLeaves <= 5
+                        ? const Color(0xFFEF4444)
+                        : (remainingPqLeaves <= 20 ? const Color(0xFFF59E0B) : const Color(0xFF10B981)),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          remainingPqLeaves <= 1
+                              ? 'WOTS+ Signatures: $remainingPqLeaves / 128 (Sweep Only)'
+                              : 'WOTS+ Signatures: $remainingPqLeaves / 128 left',
+                          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+                        ),
+                        Text(
+                          remainingPqLeaves <= 5
+                              ? 'Critical: Sweep & rotate to a fresh address now to prevent fund lock.'
+                              : (remainingPqLeaves <= 20
+                                  ? 'Low leaves: 1 leaf (#127) is reserved for auto-sweep.'
+                                  : '1 leaf (#127) reserved for safe auto-sweep rotation.'),
+                          style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (onSweepAndRotate != null && remainingPqLeaves <= 20)
+                    TextButton(
+                      onPressed: onSweepAndRotate,
+                      child: const Text('Sweep'),
+                    ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
+          ],
           GridView.count(
             crossAxisCount: 4,
             shrinkWrap: true,
