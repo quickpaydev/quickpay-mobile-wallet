@@ -1,8 +1,93 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:quickpay_mobile/crypto/quickpay_crypto.dart';
 import 'package:quickpay_mobile/models/quickpay_tx.dart';
 import 'package:quickpay_mobile/screens/wallet_views.dart';
+import 'package:quickpay_mobile/services/tx_isolate_workers.dart';
+import 'package:quickpay_mobile/services/wallet_store.dart';
+
+class _TimerHolderState {
+  Timer? pollTimer;
+
+  void start() {
+    pollTimer = Timer.periodic(const Duration(seconds: 5), (_) {});
+  }
+
+  Future<(String sig, Uint8List? builtTree)> sendTx(
+    String from,
+    String to,
+    Uint8List priv,
+    String pubHex,
+  ) {
+    return signStandardTxInIsolate(
+      from: from,
+      to: to,
+      amount: '1.00000000',
+      fee: '0.00500000',
+      nonce: 0,
+      script: P2PTxQKH.pqStandardScript,
+      pubkey: pubHex,
+      privBytes: priv,
+      isPq: true,
+      pqLeaf: 0,
+      cachedTree: null,
+    );
+  }
+
+  Future<(String sig, String payload, PrecomputedQrMatrix matrix, Uint8List? builtTree)> generateQr(
+    String from,
+    String to,
+    Uint8List priv,
+    String pubHex,
+    Uint8List cachedTree,
+  ) {
+    return generateQrTxInIsolate(
+      from: from,
+      to: to,
+      amount: '2.00000000',
+      fee: '0.00980000',
+      nonce: 1,
+      script: P2PTxQKH.qrMutualScript,
+      pubkey: pubHex,
+      privBytes: priv,
+      isPq: true,
+      pqLeaf: 1,
+      cachedTree: cachedTree,
+    );
+  }
+
+  Future<void> verifyAndCounterSign(
+    String rawQr,
+    String recAddr,
+    Uint8List recPriv,
+    String recPubHex,
+  ) async {
+    final parsed = await verifyIncomingQrInIsolate(rawIn: rawQr, recAddr: recAddr);
+    final res = await counterSignQrInIsolate(
+      from: parsed.from,
+      to: parsed.to,
+      amount: parsed.amount,
+      fee: parsed.fee,
+      nonce: parsed.nonce,
+      script: parsed.script,
+      pubkey: parsed.pubkey,
+      sig: parsed.sig,
+      recPrivBytes: recPriv,
+      recPubHex: recPubHex,
+      recPq: true,
+      recLeaf: 0,
+      cachedRecTree: null,
+    );
+    expect(res.$1.isNotEmpty, isTrue);
+    expect(res.$2, isNotNull);
+  }
+
+  void dispose() {
+    pollTimer?.cancel();
+  }
+}
 
 void main() {
   test('QuickPay Ed25519-QP keypair, QKH address, and QPQR1 roundtrip', () {
@@ -182,5 +267,34 @@ void main() {
     cachedTx.sign(privPq, senderLeafIdx: 7, cachedTreeFlat: treeFlat);
     expect(cachedTx.sig, retryTx.sig);
     expect(cachedTx.verifySignature(), isTrue);
+  });
+
+  test('Isolate workers do not capture _Timer or stateful closures on send/QR', () async {
+    final alicePriv = QuickPayCrypto.generatePrivateKey();
+    final bobPriv = QuickPayCrypto.generatePrivateKey();
+    final alicePair = await deriveAccountKeyInIsolate(alicePriv, true);
+    final bobPair = await deriveAccountKeyInIsolate(bobPriv, true);
+
+    final aliceAddr = QuickPayCrypto.deriveQkhAddress(alicePair.$1);
+    final bobAddr = QuickPayCrypto.deriveQkhAddress(bobPair.$1);
+    final alicePubHex = QuickPayCrypto.bytesToHex(alicePair.$1);
+    final bobPubHex = QuickPayCrypto.bytesToHex(bobPair.$1);
+
+    final holder = _TimerHolderState()..start();
+    try {
+      final sendRes = await holder.sendTx(aliceAddr, bobAddr, alicePriv, alicePubHex);
+      expect(sendRes.$1.length, QuickPayCrypto.pqSigHexLen);
+      expect(sendRes.$2, isNotNull);
+
+      final tree = await buildPqTreeInIsolate(alicePriv);
+      final qrRes = await holder.generateQr(aliceAddr, bobAddr, alicePriv, alicePubHex, tree);
+      expect(qrRes.$2.startsWith('QPQR-R:'), isTrue);
+      expect(qrRes.$3.version, inInclusiveRange(1, 40));
+      expect(qrRes.$4, isNull);
+
+      await holder.verifyAndCounterSign(qrRes.$2, bobAddr, bobPriv, bobPubHex);
+    } finally {
+      holder.dispose();
+    }
   });
 }

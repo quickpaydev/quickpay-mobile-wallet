@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:isolate';
 import 'dart:math' as math;
 import 'dart:ui';
 
@@ -15,6 +14,7 @@ import 'screens/payment_result_splash.dart';
 import 'screens/splash_onboarding.dart';
 import 'screens/wallet_views.dart';
 import 'services/rpc_client.dart';
+import 'services/tx_isolate_workers.dart';
 import 'services/wallet_store.dart';
 
 void main() {
@@ -857,20 +857,19 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> with WidgetsBinding
       );
       final privBytes = QuickPayCrypto.hexToBytes(acc.privkeyHex);
       final cachedTree = _store.getCachedPqTree(acc.pubkeyHex);
-      final signRes = await Isolate.run(() {
-        final tree = isPq ? (cachedTree ?? QuickPayCrypto.buildPqMerkleTreeFlat(privBytes)) : null;
-        final workerTx = P2PTxQKH(
-          from: tx.from,
-          to: tx.to,
-          amount: tx.amount,
-          fee: tx.fee,
-          nonce: tx.nonce,
-          script: tx.script,
-          pubkey: tx.pubkey,
-        );
-        workerTx.sign(privBytes, senderLeafIdx: pqLeaf, cachedTreeFlat: tree);
-        return (workerTx.sig, cachedTree == null ? tree : null);
-      });
+      final signRes = await signStandardTxInIsolate(
+        from: tx.from,
+        to: tx.to,
+        amount: tx.amount,
+        fee: tx.fee,
+        nonce: tx.nonce,
+        script: tx.script,
+        pubkey: tx.pubkey,
+        privBytes: privBytes,
+        isPq: isPq,
+        pqLeaf: pqLeaf,
+        cachedTree: cachedTree,
+      );
       tx.sig = signRes.$1;
       if (signRes.$2 != null) {
         await _store.cachePqTree(acc.pubkeyHex, signRes.$2!);
@@ -982,22 +981,19 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> with WidgetsBinding
       );
       final privBytes = QuickPayCrypto.hexToBytes(acc.privkeyHex);
       final cachedTree = _store.getCachedPqTree(acc.pubkeyHex);
-      final qrResult = await Isolate.run(() {
-        final tree = isPq ? (cachedTree ?? QuickPayCrypto.buildPqMerkleTreeFlat(privBytes)) : null;
-        final workerTx = P2PTxQKH(
-          from: tx.from,
-          to: tx.to,
-          amount: tx.amount,
-          fee: tx.fee,
-          nonce: tx.nonce,
-          script: tx.script,
-          pubkey: tx.pubkey,
-        );
-        workerTx.sign(privBytes, senderLeafIdx: pqLeaf, cachedTreeFlat: tree);
-        final payload = workerTx.toQrPayload();
-        final matrix = buildPaymentQrMatrix(workerTx.toQrBarcodeString());
-        return (workerTx.sig, payload, matrix, cachedTree == null ? tree : null);
-      });
+      final qrResult = await generateQrTxInIsolate(
+        from: tx.from,
+        to: tx.to,
+        amount: tx.amount,
+        fee: tx.fee,
+        nonce: tx.nonce,
+        script: tx.script,
+        pubkey: tx.pubkey,
+        privBytes: privBytes,
+        isPq: isPq,
+        pqLeaf: pqLeaf,
+        cachedTree: cachedTree,
+      );
       tx.sig = qrResult.$1;
       if (qrResult.$4 != null) {
         await _store.cachePqTree(acc.pubkeyHex, qrResult.$4!);
@@ -1043,22 +1039,7 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> with WidgetsBinding
     try {
       final rawIn = _qrInputCtrl.text;
       final recAddr = _addrFor(acc);
-      final tx = await Isolate.run(() {
-        final parsed = P2PTxQKH.fromQrPayload(rawIn);
-        if (!parsed.isQrMutual) {
-          throw StateError('Transaction is not a 2-party QR mutual payment');
-        }
-        if (parsed.to != recAddr) {
-          throw StateError('Recipient address does not match selected account ($recAddr)');
-        }
-        final payerOk = QuickPayCrypto.isPqPubkeyHex(parsed.pubkey)
-            ? QuickPayCrypto.verifyPqSha3(parsed.pubkey, parsed.signingPayloadBytes(), parsed.sig)
-            : QuickPayCrypto.verifyEd25519Qp(parsed.pubkey, parsed.signingPayloadBytes(), parsed.sig);
-        if (!payerOk || !QuickPayCrypto.pubkeyMatchesQkhAddress(QuickPayCrypto.hexToBytes(parsed.pubkey), parsed.from)) {
-          throw StateError('Payer signature in QR is invalid');
-        }
-        return parsed;
-      });
+      final tx = await verifyIncomingQrInIsolate(rawIn: rawIn, recAddr: recAddr);
 
       final recPq = QuickPayCrypto.isPqPubkeyHex(acc.pubkeyHex);
       int? recLeaf;
@@ -1077,28 +1058,21 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> with WidgetsBinding
       final recPrivBytes = QuickPayCrypto.hexToBytes(acc.privkeyHex);
       final recPubHex = acc.pubkeyHex;
       final cachedRecTree = _store.getCachedPqTree(recPubHex);
-      final counterRes = await Isolate.run(() {
-        final tree = recPq
-            ? (cachedRecTree ?? QuickPayCrypto.buildPqMerkleTreeFlat(recPrivBytes))
-            : null;
-        final workerTx = P2PTxQKH(
-          from: tx.from,
-          to: tx.to,
-          amount: tx.amount,
-          fee: tx.fee,
-          nonce: tx.nonce,
-          script: tx.script,
-          pubkey: tx.pubkey,
-          sig: tx.sig,
-        );
-        workerTx.counterSignRecipient(
-          recPrivBytes,
-          recPubHex,
-          recipientLeafIdx: recLeaf,
-          cachedTreeFlat: tree,
-        );
-        return (workerTx.sig, cachedRecTree == null ? tree : null);
-      });
+      final counterRes = await counterSignQrInIsolate(
+        from: tx.from,
+        to: tx.to,
+        amount: tx.amount,
+        fee: tx.fee,
+        nonce: tx.nonce,
+        script: tx.script,
+        pubkey: tx.pubkey,
+        sig: tx.sig,
+        recPrivBytes: recPrivBytes,
+        recPubHex: recPubHex,
+        recPq: recPq,
+        recLeaf: recLeaf,
+        cachedRecTree: cachedRecTree,
+      );
       tx.sig = counterRes.$1;
       if (counterRes.$2 != null) {
         await _store.cachePqTree(recPubHex, counterRes.$2!);
