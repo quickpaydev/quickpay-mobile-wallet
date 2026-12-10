@@ -60,6 +60,16 @@ class WalletAccount {
 
   String addressForNetwork(String network) {
     final prefixByte = QuickPayCrypto.addressPrefixByteForNetwork(network);
+    if (address.isNotEmpty) {
+      final raw = QuickPayCrypto.base58Decode(address);
+      if (raw != null && raw.length == 25) {
+        if (raw[0] == prefixByte) return address;
+        final converted = Uint8List.fromList(raw);
+        converted[0] = prefixByte;
+        return QuickPayCrypto.base58Encode(converted);
+      }
+      return address;
+    }
     if (pubkeyHex.isNotEmpty) {
       try {
         return QuickPayCrypto.deriveQkhAddress(

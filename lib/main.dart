@@ -846,6 +846,13 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> with WidgetsBinding
 
       final addrInfo = await _rpc.getAddressInfo(fromAddr, page: 1, limit: 50);
       final epoch = (addrInfo['pq_epoch'] as num?)?.toInt() ?? 0;
+      final onChainActivePk = addrInfo['active_pq_pubkey']?.toString() ?? '';
+      if (onChainActivePk.isNotEmpty && onChainActivePk != acc.pubkeyHex) {
+        throw StateError(
+          'Wallet key is out of sync with on-chain Epoch $epoch active pubkey '
+          '(already upgraded on another device). Import the Epoch $epoch private key first.',
+        );
+      }
       final chainLeaves = (addrInfo['used_pq_leaves'] as List? ?? [])
           .whereType<num>()
           .map((e) => e.toInt())
