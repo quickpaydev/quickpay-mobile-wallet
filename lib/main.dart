@@ -2381,6 +2381,13 @@ class _QrScannerPageState extends State<_QrScannerPage> {
               }
             },
           ),
+          Positioned.fill(
+            child: IgnorePointer(
+              child: CustomPaint(
+                painter: _QrCrosshairPainter(),
+              ),
+            ),
+          ),
           Positioned(
             left: 20,
             right: 20,
@@ -2437,6 +2444,53 @@ class _QrScannerPageState extends State<_QrScannerPage> {
       ),
     );
   }
+}
+
+class _QrCrosshairPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final side = (size.width < size.height ? size.width : size.height) * 0.68;
+    final left = (size.width - side) / 2;
+    final top = (size.height - side) / 2 - 24;
+    final rect = Rect.fromLTWH(left, top, side, side);
+
+    // Subtle darkened outer vignette outside the scan box
+    final outer = Path()..addRect(Offset.zero & size);
+    final inner = Path()..addRRect(RRect.fromRectAndRadius(rect, const Radius.circular(8)));
+    final mask = Path.combine(PathOperation.difference, outer, inner);
+    canvas.drawPath(mask, Paint()..color = Colors.black.withValues(alpha: 0.48));
+
+    // 4 crisp corner brackets + center dot matching user's crosshair guide
+    final bracketPaint = Paint()
+      ..color = Colors.white
+      ..strokeWidth = 4.0
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.square;
+    final cornerLen = side * 0.22;
+
+    // Top-left
+    canvas.drawLine(Offset(rect.left, rect.top + cornerLen), Offset(rect.left, rect.top), bracketPaint);
+    canvas.drawLine(Offset(rect.left, rect.top), Offset(rect.left + cornerLen, rect.top), bracketPaint);
+    // Top-right
+    canvas.drawLine(Offset(rect.right - cornerLen, rect.top), Offset(rect.right, rect.top), bracketPaint);
+    canvas.drawLine(Offset(rect.right, rect.top), Offset(rect.right, rect.top + cornerLen), bracketPaint);
+    // Bottom-left
+    canvas.drawLine(Offset(rect.left, rect.bottom - cornerLen), Offset(rect.left, rect.bottom), bracketPaint);
+    canvas.drawLine(Offset(rect.left, rect.bottom), Offset(rect.left + cornerLen, rect.bottom), bracketPaint);
+    // Bottom-right
+    canvas.drawLine(Offset(rect.right - cornerLen, rect.bottom), Offset(rect.right, rect.bottom), bracketPaint);
+    canvas.drawLine(Offset(rect.right, rect.bottom), Offset(rect.right, rect.bottom - cornerLen), bracketPaint);
+
+    // Center dot
+    canvas.drawCircle(
+      rect.center,
+      4.5,
+      Paint()..color = Colors.white.withValues(alpha: 0.92),
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }
 
 class _SwipeRightBackWrapper extends StatefulWidget {
