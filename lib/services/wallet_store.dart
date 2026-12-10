@@ -60,15 +60,18 @@ class WalletAccount {
 
   String addressForNetwork(String network) {
     final prefixByte = QuickPayCrypto.addressPrefixByteForNetwork(network);
-    if (address.isNotEmpty) {
+    if (address.isNotEmpty && !address.startsWith('Qh')) {
       final raw = QuickPayCrypto.base58Decode(address);
-      if (raw != null && raw.length == 25) {
+      if (raw != null &&
+          raw.length == 25 &&
+          (raw[0] == QuickPayCrypto.mainnetAddressPrefixByte ||
+              raw[0] == QuickPayCrypto.testnetAddressPrefixByte ||
+              raw[0] == 0x02)) {
         if (raw[0] == prefixByte) return address;
         final converted = Uint8List.fromList(raw);
         converted[0] = prefixByte;
         return QuickPayCrypto.base58Encode(converted);
       }
-      return address;
     }
     if (pubkeyHex.isNotEmpty) {
       try {
@@ -343,12 +346,18 @@ class WalletStore {
     String newPrivkeyHex, {
     Uint8List? cachedTreeFlat,
   }) async {
-    final idx = accounts.indexWhere((a) => a.address == address);
+    final idx = accounts.indexWhere((a) =>
+        a.address == address ||
+        a.addressForNetwork('mainnet') == address ||
+        a.addressForNetwork('testnet') == address);
     if (idx < 0) return;
     final old = accounts[idx];
+    final preservedAddr = old.address.startsWith('Qh')
+        ? old.addressForNetwork('testnet')
+        : old.address;
     accounts[idx] = WalletAccount(
       label: old.label,
-      address: old.address,
+      address: preservedAddr,
       pubkeyHex: newPubkeyHex,
       privkeyHex: newPrivkeyHex,
     );
