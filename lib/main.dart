@@ -1600,17 +1600,22 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> with WidgetsBinding
     );
     if (confirmed != true) return;
     try {
-      final acc = await _store.importPrivateKeyAsync(
+      var acc = await _store.importPrivateKeyAsync(
         privCtrl.text.trim(),
         label: labelCtrl.text.trim().isEmpty ? 'Imported' : labelCtrl.text.trim(),
       );
+      final owner = await _rpc.resolvePubkeyOwner(acc.pubkeyHex);
+      if (owner != null && owner.isNotEmpty && owner != _addrFor(acc)) {
+        _store.repairAccountAddress(acc.pubkeyHex, owner);
+      }
       await _store.save();
       await _ensureCardColorsForAccounts();
-      final idx = _store.accounts.indexWhere((a) => a.address == acc.address);
+      final idx = _store.accounts.indexWhere((a) => a.pubkeyHex == acc.pubkeyHex);
       if (idx >= 0) {
+        acc = _store.accounts[idx];
         await _selectAccount(idx);
       }
-      _showSnack('Imported address: ${acc.address}');
+      _showSnack('Imported address: ${_addrFor(acc)}');
     } catch (e) {
       _showSnack('Import failed: $e', error: true);
     }
