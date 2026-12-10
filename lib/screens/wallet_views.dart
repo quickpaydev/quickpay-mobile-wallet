@@ -442,7 +442,7 @@ class HomeDashboardView extends StatelessWidget {
                                           children: [
                                             const Flexible(
                                               child: Text(
-                                                '⚡ WOTS+ Energy',
+                                                '⚡ Leaf',
                                                 maxLines: 1,
                                                 overflow: TextOverflow.ellipsis,
                                                 style: TextStyle(
