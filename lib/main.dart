@@ -2318,8 +2318,6 @@ class _QrScannerPageState extends State<_QrScannerPage> {
   bool _popped = false;
   String? _statusHint;
   double _zoom = 0.25;
-  int _qrTotal = 0;
-  final Map<int, String> _qrFrames = <int, String>{};
 
   @override
   void initState() {
@@ -2365,45 +2363,6 @@ class _QrScannerPageState extends State<_QrScannerPage> {
                   val = utf8.decode(b.rawBytes!, allowMalformed: true).trim();
                 }
                 if (val.isEmpty) continue;
-                if (!widget.addressMode && val.startsWith('QPQR-F:')) {
-                  final rest = val.substring(7);
-                  final colon = rest.indexOf(':');
-                  if (colon > 0) {
-                    final hdr = rest.substring(0, colon);
-                    final chunk = rest.substring(colon + 1);
-                    final slash = hdr.indexOf('/');
-                    if (slash > 0) {
-                      final idx = int.tryParse(hdr.substring(0, slash));
-                      final total = int.tryParse(hdr.substring(slash + 1));
-                      if (idx != null && total != null && idx >= 1 && idx <= total && total <= 64) {
-                        if (_qrTotal != total) {
-                          _qrTotal = total;
-                          _qrFrames.clear();
-                        }
-                        if (!_qrFrames.containsKey(idx)) {
-                          _qrFrames[idx] = chunk;
-                          if (_qrFrames.length == _qrTotal) {
-                            final sb = StringBuffer();
-                            for (var k = 1; k <= _qrTotal; k++) {
-                              sb.write(_qrFrames[k] ?? '');
-                            }
-                            final assembled = sb.toString();
-                            if (assembled.startsWith('QPQR1:') || assembled.startsWith('QPQR-R:')) {
-                              _popped = true;
-                              Navigator.pop(context, assembled);
-                              return;
-                            }
-                          } else if (mounted) {
-                            setState(() {
-                              _statusHint = 'Scanning animated QR: ${_qrFrames.length} / $_qrTotal frames...';
-                            });
-                          }
-                        }
-                        continue;
-                      }
-                    }
-                  }
-                }
                 final match = widget.addressMode
                     ? QuickPayCrypto.isValidQkhAddress(val)
                     : (val.startsWith('QPQR1:') || val.startsWith('QPQR-R:'));

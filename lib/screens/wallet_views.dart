@@ -1802,71 +1802,35 @@ class _QrPayTabViewState extends State<QrPayTabView> {
   int _mode = 0; // 0 = Scan / Accept TLV, 1 = Create TLV
   String _cachedPayload = '';
   PrecomputedQrMatrix? _cachedMatrix;
-  List<PrecomputedQrMatrix> _frameMatrices = const [];
-  int _frameIndex = 0;
-  Timer? _frameTimer;
   String? _cachedQrError;
   String _lastRawIn = '';
   P2PTxQKH? _cachedParsedPreview;
   String? _cachedParseError;
 
-  @override
-  void dispose() {
-    _frameTimer?.cancel();
-    super.dispose();
-  }
-
-  void _stopFrameTimer() {
-    _frameTimer?.cancel();
-    _frameTimer = null;
-  }
-
   void _ensureQrPrepared(String rawPayload) {
-    if (rawPayload.isEmpty) {
-      _cachedPayload = '';
-      _cachedMatrix = null;
-      _frameMatrices = const [];
-      _frameIndex = 0;
-      _stopFrameTimer();
+    if (widget.generatedQrMatrix != null) {
+      _cachedPayload = rawPayload;
+      _cachedMatrix = widget.generatedQrMatrix;
       _cachedQrError = null;
       return;
     }
-    if (rawPayload == _cachedPayload &&
-        (_frameMatrices.isNotEmpty || _cachedMatrix != null || _cachedQrError != null)) {
+    if (rawPayload.isEmpty) {
+      _cachedPayload = '';
+      _cachedMatrix = null;
+      _cachedQrError = null;
+      return;
+    }
+    if (rawPayload == _cachedPayload && (_cachedMatrix != null || _cachedQrError != null)) {
       return;
     }
     _cachedPayload = rawPayload;
-    _stopFrameTimer();
-    _frameMatrices = const [];
-    _frameIndex = 0;
     try {
       final barcode = P2PTxQKH.fromQrPayload(rawPayload).toQrBarcodeString();
-      if (barcode.length > 450) {
-        const chunkSize = 360;
-        final total = (barcode.length + chunkSize - 1) ~/ chunkSize;
-        final frames = <PrecomputedQrMatrix>[];
-        for (var i = 0; i < total; i++) {
-          final start = i * chunkSize;
-          final end = (start + chunkSize < barcode.length) ? (start + chunkSize) : barcode.length;
-          final framePayload = 'QPQR-F:${i + 1}/$total:${barcode.substring(start, end)}';
-          frames.add(buildPaymentQrMatrix(framePayload));
-        }
-        _frameMatrices = frames;
-        _cachedMatrix = frames.first;
-        _cachedQrError = null;
-        _frameTimer = Timer.periodic(const Duration(milliseconds: 280), (_) {
-          if (!mounted || _frameMatrices.length <= 1) return;
-          setState(() {
-            _frameIndex = (_frameIndex + 1) % _frameMatrices.length;
-          });
-        });
-      } else {
-        _cachedMatrix = widget.generatedQrMatrix ?? buildPaymentQrMatrix(barcode);
-        _cachedQrError = null;
-      }
+      _cachedMatrix = buildPaymentQrMatrix(barcode);
+      _cachedQrError = null;
     } catch (e) {
-      _cachedMatrix = widget.generatedQrMatrix;
-      _cachedQrError = _cachedMatrix == null ? e.toString() : null;
+      _cachedMatrix = null;
+      _cachedQrError = e.toString();
     }
   }
 
@@ -2290,11 +2254,9 @@ class _QrPayTabViewState extends State<QrPayTabView> {
                                       ],
                                     ),
                                     padding: const EdgeInsets.all(14),
-                                    child: (_frameMatrices.isNotEmpty || _cachedMatrix != null)
+                                    child: _cachedMatrix != null
                                         ? _PrecomputedQrView(
-                                            matrix: _frameMatrices.isNotEmpty
-                                                ? _frameMatrices[_frameIndex % _frameMatrices.length]
-                                                : _cachedMatrix!,
+                                            matrix: _cachedMatrix!,
                                             size: 256,
                                           )
                                         : SizedBox(
@@ -2306,13 +2268,6 @@ class _QrPayTabViewState extends State<QrPayTabView> {
                                             ),
                                           ),
                                   ),
-                                  if (_frameMatrices.length > 1) ...[
-                                    const SizedBox(height: 8),
-                                    Text(
-                                      'Animated QR · Frame ${_frameIndex + 1} / ${_frameMatrices.length}',
-                                      style: const TextStyle(fontSize: 11.5, color: Colors.white70, fontWeight: FontWeight.w600),
-                                    ),
-                                  ],
                                   const SizedBox(height: 12),
                                   OutlinedButton.icon(
                                     style: OutlinedButton.styleFrom(
