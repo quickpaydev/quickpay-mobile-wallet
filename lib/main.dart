@@ -2305,30 +2305,100 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> with WidgetsBinding
   }
 }
 
-class _QrScannerPage extends StatelessWidget {
+class _QrScannerPage extends StatefulWidget {
   final bool addressMode;
   const _QrScannerPage({this.addressMode = false});
 
   @override
+  State<_QrScannerPage> createState() => _QrScannerPageState();
+}
+
+class _QrScannerPageState extends State<_QrScannerPage> {
+  late final MobileScannerController _ctrl;
+  bool _popped = false;
+  String? _statusHint;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = MobileScannerController(
+      detectionSpeed: DetectionSpeed.unrestricted,
+      formats: const [BarcodeFormat.qrCode],
+      cameraResolution: const Size(1920, 1080),
+    );
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
-    var popped = false;
     return Scaffold(
-      appBar: AppBar(title: Text(addressMode ? 'Scan QKH Address' : 'Scan QPQR-R Barcode')),
-      body: MobileScanner(
-        onDetect: (capture) {
-          if (popped) return;
-          for (final b in capture.barcodes) {
-            final val = b.rawValue ?? '';
-            final match = addressMode
-                ? QuickPayCrypto.isValidQkhAddress(val.trim())
-                : (val.startsWith('QPQR1:') || val.startsWith('QPQR-R:'));
-            if (match) {
-              popped = true;
-              Navigator.pop(context, val.trim());
-              return;
-            }
-          }
-        },
+      appBar: AppBar(
+        title: Text(widget.addressMode ? 'Scan QKH Address' : 'Scan QPQR-R Barcode'),
+        actions: [
+          IconButton(
+            tooltip: 'Toggle Flash',
+            icon: const Icon(Icons.flash_on_rounded),
+            onPressed: () => _ctrl.toggleTorch(),
+          ),
+        ],
+      ),
+      body: Stack(
+        children: [
+          MobileScanner(
+            controller: _ctrl,
+            onDetect: (capture) {
+              if (_popped) return;
+              for (final b in capture.barcodes) {
+                var val = (b.rawValue ?? '').trim();
+                if (val.isEmpty && b.rawBytes != null) {
+                  val = utf8.decode(b.rawBytes!, allowMalformed: true).trim();
+                }
+                if (val.isEmpty) continue;
+                final match = widget.addressMode
+                    ? QuickPayCrypto.isValidQkhAddress(val)
+                    : (val.startsWith('QPQR1:') || val.startsWith('QPQR-R:'));
+                if (match) {
+                  _popped = true;
+                  Navigator.pop(context, val);
+                  return;
+                }
+                if (mounted) {
+                  setState(() {
+                    _statusHint = widget.addressMode
+                        ? 'QR read (${val.length} chars) — not a valid QKH address'
+                        : 'QR read (${val.length} chars) — expected QPQR1:/QPQR-R:';
+                  });
+                }
+              }
+            },
+          ),
+          Positioned(
+            left: 20,
+            right: 20,
+            bottom: 28,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              decoration: BoxDecoration(
+                color: Colors.black.withValues(alpha: 0.72),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: Colors.white24),
+              ),
+              child: Text(
+                _statusHint ??
+                    (widget.addressMode
+                        ? 'Point camera at a QKH Address QR code'
+                        : 'Hold steady — high-density QPQR1 QR requires 1080p focus'),
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.w500),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
