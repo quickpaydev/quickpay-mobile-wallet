@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
+import '../crypto/quickpay_crypto.dart';
 import '../models/quickpay_tx.dart';
 import '../services/wallet_store.dart';
 
@@ -98,6 +99,22 @@ PrecomputedQrMatrix buildPaymentQrMatrix(String data) {
     }
   }
   return PrecomputedQrMatrix(version: qr.typeNumber, moduleCount: n, modules: modules);
+}
+
+List<PrecomputedQrMatrix> buildFastScanQrFrames(String barcode, {int chunkChars = 420}) {
+  if (barcode.length <= chunkChars) {
+    return [buildPaymentQrMatrix(barcode)];
+  }
+  final crc4 = QuickPayCrypto.hash256HexUtf8(barcode).substring(0, 4).toUpperCase();
+  final total = (barcode.length + chunkChars - 1) ~/ chunkChars;
+  final frames = <PrecomputedQrMatrix>[];
+  for (var i = 0; i < total; i++) {
+    final start = i * chunkChars;
+    final end = (start + chunkChars < barcode.length) ? start + chunkChars : barcode.length;
+    final framePayload = 'QPQR-F:${i + 1}/$total/$crc4:${barcode.substring(start, end)}';
+    frames.add(buildPaymentQrMatrix(framePayload));
+  }
+  return frames;
 }
 
 QrCode buildPaymentQrCode(String data) {
@@ -1802,35 +1819,59 @@ class _QrPayTabViewState extends State<QrPayTabView> {
   int _mode = 0; // 0 = Scan / Accept TLV, 1 = Create TLV
   String _cachedPayload = '';
   PrecomputedQrMatrix? _cachedMatrix;
+  List<PrecomputedQrMatrix> _fastFrames = const [];
+  bool _fastScan = true;
+  int _frameIdx = 0;
+  Timer? _frameTimer;
   String? _cachedQrError;
   String _lastRawIn = '';
   P2PTxQKH? _cachedParsedPreview;
   String? _cachedParseError;
 
-  void _ensureQrPrepared(String rawPayload) {
-    if (widget.generatedQrMatrix != null) {
-      _cachedPayload = rawPayload;
-      _cachedMatrix = widget.generatedQrMatrix;
-      _cachedQrError = null;
-      return;
+  @override
+  void dispose() {
+    _frameTimer?.cancel();
+    super.dispose();
+  }
+
+  void _syncFrameTimer() {
+    _frameTimer?.cancel();
+    _frameTimer = null;
+    if (_fastScan && _fastFrames.length > 1) {
+      _frameTimer = Timer.periodic(const Duration(milliseconds: 220), (_) {
+        if (!mounted || !_fastScan || _fastFrames.length <= 1) return;
+        setState(() {
+          _frameIdx = (_frameIdx + 1) % _fastFrames.length;
+        });
+      });
     }
+  }
+
+  void _ensureQrPrepared(String rawPayload) {
     if (rawPayload.isEmpty) {
       _cachedPayload = '';
       _cachedMatrix = null;
+      _fastFrames = const [];
       _cachedQrError = null;
+      _frameTimer?.cancel();
+      _frameTimer = null;
       return;
     }
     if (rawPayload == _cachedPayload && (_cachedMatrix != null || _cachedQrError != null)) {
       return;
     }
     _cachedPayload = rawPayload;
+    _frameIdx = 0;
     try {
       final barcode = P2PTxQKH.fromQrPayload(rawPayload).toQrBarcodeString();
-      _cachedMatrix = buildPaymentQrMatrix(barcode);
+      _cachedMatrix = widget.generatedQrMatrix ?? buildPaymentQrMatrix(barcode);
+      _fastFrames = buildFastScanQrFrames(barcode);
       _cachedQrError = null;
+      _syncFrameTimer();
     } catch (e) {
-      _cachedMatrix = null;
-      _cachedQrError = e.toString();
+      _cachedMatrix = widget.generatedQrMatrix;
+      _fastFrames = const [];
+      _cachedQrError = widget.generatedQrMatrix == null ? e.toString() : null;
     }
   }
 
@@ -2230,44 +2271,74 @@ class _QrPayTabViewState extends State<QrPayTabView> {
                               ),
                               child: Column(
                                 children: [
-                                  const Row(
-                                    mainAxisAlignment: MainAxisAlignment.center,
+                                  Wrap(
+                                    alignment: WrapAlignment.center,
+                                    crossAxisAlignment: WrapCrossAlignment.center,
+                                    spacing: 8,
+                                    runSpacing: 6,
                                     children: [
-                                      Icon(Icons.qr_code_2_rounded, color: Color(0xFF38BDF8), size: 18),
-                                      SizedBox(width: 6),
+                                      const Icon(Icons.qr_code_2_rounded, color: Color(0xFF38BDF8), size: 18),
                                       Text(
-                                        'Ready to Scan',
-                                        style: TextStyle(fontWeight: FontWeight.bold, color: Colors.white, fontSize: 13),
+                                        _fastScan && _fastFrames.length > 1
+                                            ? 'Fast Scan • Frame ${(_frameIdx % _fastFrames.length) + 1}/${_fastFrames.length}'
+                                            : 'Ready to Scan (Static)',
+                                        style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.white, fontSize: 13),
                                       ),
+                                      if (_fastFrames.length > 1)
+                                        ActionChip(
+                                          visualDensity: VisualDensity.compact,
+                                          backgroundColor: _fastScan
+                                              ? const Color(0xFF0EA5E9).withValues(alpha: 0.25)
+                                              : Colors.white12,
+                                          side: BorderSide(
+                                            color: _fastScan ? const Color(0xFF38BDF8) : Colors.white30,
+                                          ),
+                                          label: Text(
+                                            _fastScan ? 'Switch to Static' : 'Switch to Fast Scan',
+                                            style: const TextStyle(fontSize: 11, color: Colors.white),
+                                          ),
+                                          onPressed: () {
+                                            setState(() {
+                                              _fastScan = !_fastScan;
+                                              _frameIdx = 0;
+                                            });
+                                            _syncFrameTimer();
+                                          },
+                                        ),
                                     ],
                                   ),
                                   const SizedBox(height: 12),
-                                  Container(
-                                    decoration: BoxDecoration(
-                                      color: Colors.white,
-                                      borderRadius: BorderRadius.circular(16),
-                                      boxShadow: [
-                                        BoxShadow(
-                                          color: const Color(0xFF0EA5E9).withOpacity(0.24),
-                                          blurRadius: 18,
-                                        ),
-                                      ],
-                                    ),
-                                    padding: const EdgeInsets.all(14),
-                                    child: _cachedMatrix != null
-                                        ? _PrecomputedQrView(
-                                            matrix: _cachedMatrix!,
-                                            size: 256,
-                                          )
-                                        : SizedBox(
-                                            width: 256,
-                                            child: Text(
-                                              'QR unavailable (${_cachedQrError ?? 'encoding error'}). Use Copy Payment Code below.',
-                                              style: const TextStyle(color: Colors.black87, fontSize: 12),
-                                              textAlign: TextAlign.center,
-                                            ),
+                                  Builder(builder: (context) {
+                                    final activeMatrix = (_fastScan && _fastFrames.length > 1)
+                                        ? _fastFrames[_frameIdx % _fastFrames.length]
+                                        : _cachedMatrix;
+                                    return Container(
+                                      decoration: BoxDecoration(
+                                        color: Colors.white,
+                                        borderRadius: BorderRadius.circular(16),
+                                        boxShadow: [
+                                          BoxShadow(
+                                            color: const Color(0xFF0EA5E9).withValues(alpha: 0.24),
+                                            blurRadius: 18,
                                           ),
-                                  ),
+                                        ],
+                                      ),
+                                      padding: const EdgeInsets.all(18),
+                                      child: activeMatrix != null
+                                          ? _PrecomputedQrView(
+                                              matrix: activeMatrix,
+                                              size: 288,
+                                            )
+                                          : SizedBox(
+                                              width: 288,
+                                              child: Text(
+                                                'QR unavailable (${_cachedQrError ?? 'encoding error'}). Use Copy Payment Code below.',
+                                                style: const TextStyle(color: Colors.black87, fontSize: 12),
+                                                textAlign: TextAlign.center,
+                                              ),
+                                            ),
+                                    );
+                                  }),
                                   const SizedBox(height: 12),
                                   OutlinedButton.icon(
                                     style: OutlinedButton.styleFrom(

@@ -2334,6 +2334,9 @@ class _QrScannerPageState extends State<_QrScannerPage> {
   bool _popped = false;
   String? _statusHint;
   double _zoom = 0.25;
+  String? _frameCrc;
+  int _frameTotal = 0;
+  final Map<int, String> _frameChunks = {};
 
   @override
   void initState() {
@@ -2379,6 +2382,48 @@ class _QrScannerPageState extends State<_QrScannerPage> {
                   val = utf8.decode(b.rawBytes!, allowMalformed: true).trim();
                 }
                 if (val.isEmpty) continue;
+                if (!widget.addressMode && val.startsWith('QPQR-F:')) {
+                  final body = val.substring(7);
+                  final colonIdx = body.indexOf(':');
+                  if (colonIdx > 0) {
+                    final headerParts = body.substring(0, colonIdx).split('/');
+                    final chunk = body.substring(colonIdx + 1);
+                    if (headerParts.length == 3) {
+                      final idx = int.tryParse(headerParts[0]);
+                      final total = int.tryParse(headerParts[1]);
+                      final crc = headerParts[2].toUpperCase();
+                      if (idx != null && total != null && total > 0 && idx >= 1 && idx <= total && crc.length == 4) {
+                        if (_frameCrc != crc || _frameTotal != total) {
+                          _frameCrc = crc;
+                          _frameTotal = total;
+                          _frameChunks.clear();
+                        }
+                        if (!_frameChunks.containsKey(idx)) {
+                          _frameChunks[idx] = chunk;
+                          if (_frameChunks.length == _frameTotal) {
+                            final full = List.generate(_frameTotal, (i) => _frameChunks[i + 1] ?? '').join();
+                            final actualCrc = QuickPayCrypto.hash256HexUtf8(full).substring(0, 4).toUpperCase();
+                            if (actualCrc == crc && (full.startsWith('QPQR1:') || full.startsWith('QPQR-R:'))) {
+                              _popped = true;
+                              Navigator.pop(context, full);
+                              return;
+                            } else {
+                              _frameChunks.clear();
+                              if (mounted) {
+                                setState(() => _statusHint = 'Frame checksum mismatch — rescanning...');
+                              }
+                            }
+                          } else if (mounted) {
+                            setState(() {
+                              _statusHint = 'Fast Scan: ${_frameChunks.length} / $_frameTotal frames';
+                            });
+                          }
+                        }
+                        continue;
+                      }
+                    }
+                  }
+                }
                 final match = widget.addressMode
                     ? QuickPayCrypto.isValidQkhAddress(val)
                     : (val.startsWith('QPQR1:') || val.startsWith('QPQR-R:'));
