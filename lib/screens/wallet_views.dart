@@ -390,43 +390,114 @@ class HomeDashboardView extends StatelessWidget {
                           : cs.outlineVariant.withValues(alpha: 0.5)),
                 ),
               ),
-              child: Row(
-                children: [
-                  Icon(
-                    remainingPqLeaves <= 20 ? Icons.warning_amber_rounded : Icons.verified_user_outlined,
-                    size: 20,
-                    color: remainingPqLeaves <= 5
-                        ? const Color(0xFFEF4444)
-                        : (remainingPqLeaves <= 20 ? const Color(0xFFF59E0B) : const Color(0xFF10B981)),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          remainingPqLeaves <= 1
-                              ? 'WOTS+ Signatures: $remainingPqLeaves / 128 (Sweep Only)'
-                              : 'WOTS+ Signatures: $remainingPqLeaves / 128 left',
-                          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+              child: Builder(
+                builder: (context) {
+                  final barColor = remainingPqLeaves <= 5
+                      ? const Color(0xFFEF4444)
+                      : (remainingPqLeaves <= 20 ? const Color(0xFFF59E0B) : const Color(0xFF10B981));
+                  final frac = (remainingPqLeaves / 128.0).clamp(0.0, 1.0);
+                  return Row(
+                    children: [
+                      Expanded(
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Container(
+                                height: 34,
+                                padding: const EdgeInsets.all(3),
+                                decoration: BoxDecoration(
+                                  color: cs.surfaceContainerHighest.withValues(alpha: 0.45),
+                                  borderRadius: BorderRadius.circular(10),
+                                  border: Border.all(color: barColor.withValues(alpha: 0.7), width: 1.6),
+                                ),
+                                child: Stack(
+                                  children: [
+                                    FractionallySizedBox(
+                                      widthFactor: frac,
+                                      heightFactor: 1.0,
+                                      alignment: Alignment.centerLeft,
+                                      child: Container(
+                                        decoration: BoxDecoration(
+                                          borderRadius: BorderRadius.circular(6),
+                                          gradient: LinearGradient(
+                                            colors: [
+                                              barColor.withValues(alpha: 0.75),
+                                              barColor,
+                                            ],
+                                          ),
+                                          boxShadow: [
+                                            BoxShadow(
+                                              color: barColor.withValues(alpha: 0.35),
+                                              blurRadius: 8,
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                    Center(
+                                      child: Padding(
+                                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                                        child: Row(
+                                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                          children: [
+                                            const Flexible(
+                                              child: Text(
+                                                '⚡ WOTS+ Energy',
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: TextStyle(
+                                                  fontSize: 12,
+                                                  fontWeight: FontWeight.w800,
+                                                  color: Colors.white,
+                                                  shadows: [Shadow(color: Colors.black54, blurRadius: 4)],
+                                                ),
+                                              ),
+                                            ),
+                                            const SizedBox(width: 8),
+                                            Text(
+                                              '⚡ $remainingPqLeaves / 128',
+                                              style: const TextStyle(
+                                                fontSize: 12,
+                                                fontWeight: FontWeight.w900,
+                                                color: Colors.white,
+                                                shadows: [Shadow(color: Colors.black54, blurRadius: 4)],
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                            Container(
+                              width: 4,
+                              height: 14,
+                              margin: const EdgeInsets.only(left: 2),
+                              decoration: BoxDecoration(
+                                color: barColor.withValues(alpha: 0.8),
+                                borderRadius: const BorderRadius.horizontal(right: Radius.circular(3)),
+                              ),
+                            ),
+                          ],
                         ),
-                        Text(
-                          remainingPqLeaves <= 5
-                              ? 'Critical: Sweep & rotate to a fresh address now to prevent fund lock.'
-                              : (remainingPqLeaves <= 20
-                                  ? 'Low leaves: 1 leaf (#127) is reserved for auto-sweep.'
-                                  : '1 leaf (#127) reserved for safe auto-sweep rotation.'),
-                          style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant),
+                      ),
+                      if (onSweepAndRotate != null && remainingPqLeaves <= 20) ...[
+                        const SizedBox(width: 8),
+                        TextButton(
+                          onPressed: onSweepAndRotate,
+                          style: TextButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                            minimumSize: Size.zero,
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          ),
+                          child: const Text('Sweep'),
                         ),
                       ],
-                    ),
-                  ),
-                  if (onSweepAndRotate != null && remainingPqLeaves <= 20)
-                    TextButton(
-                      onPressed: onSweepAndRotate,
-                      child: const Text('Sweep'),
-                    ),
-                ],
+                    ],
+                  );
+                },
               ),
             ),
             const SizedBox(height: 14),

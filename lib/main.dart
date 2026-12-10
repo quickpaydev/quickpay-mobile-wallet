@@ -395,14 +395,17 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> with WidgetsBinding
         final hasPendingQpl = txList.any((t) =>
             (t['in_mempool'] == true || ((t['confirmations'] as num?)?.toInt() ?? 0) == 0) &&
             (t['to']?.toString().startsWith('QPL-UPGRADE:') ?? false));
+        final hasPendingOutgoing = txList.any((t) =>
+            (t['in_mempool'] == true || ((t['confirmations'] as num?)?.toInt() ?? 0) == 0) &&
+            t['direction']?.toString() == 'send');
         final keyMatchesChain = onChainActivePk.isNotEmpty
             ? (onChainActivePk == resolvedAcc.pubkeyHex)
             : (!hasPendingQpl && onChainEpoch == 0);
         final chainLeaves = addrData!['used_pq_leaves'];
         if (keyMatchesChain && chainLeaves is List) {
           final parsedLeaves = chainLeaves.whereType<num>().map((n) => n.toInt()).toList();
-          if (parsedLeaves.isEmpty && onChainEpoch > 0) {
-            await _store.clearUsedLeaves(resolvedAcc.pubkeyHex);
+          if (!hasPendingOutgoing) {
+            await _store.setUsedLeaves(resolvedAcc.pubkeyHex, parsedLeaves);
           } else {
             await _store.mergeUsedLeaves(resolvedAcc.pubkeyHex, parsedLeaves);
           }

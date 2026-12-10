@@ -529,6 +529,24 @@ class WalletStore {
     } catch (_) {}
   }
 
+  Future<void> setUsedLeaves(String pubkeyHex, Iterable<int> leaves) async {
+    final prefs = await SharedPreferences.getInstance();
+    Map<String, dynamic> map = {};
+    final raw = prefs.getString(_usedLeavesKey);
+    if (raw != null && raw.isNotEmpty) {
+      try {
+        map = Map<String, dynamic>.from(jsonDecode(raw) as Map);
+      } catch (_) {}
+    }
+    final normalized = leaves.map((e) => e % QuickPayCrypto.pqLeafCount).toSet().toList()..sort();
+    if (normalized.isEmpty) {
+      map.remove(pubkeyHex);
+    } else {
+      map[pubkeyHex] = normalized;
+    }
+    await prefs.setString(_usedLeavesKey, jsonEncode(map));
+  }
+
   Future<void> recordUsedLeaf(String pubkeyHex, int leafIdx) async {
     final normalized = leafIdx % QuickPayCrypto.pqLeafCount;
     final prefs = await SharedPreferences.getInstance();
