@@ -355,23 +355,45 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> with WidgetsBinding
       }
 
       if (networkMatched && addrData != null && addrData!.isNotEmpty) {
-        final txList = (addrData!['transactions'] as List? ?? [])
+        var resolvedAcc = acc;
+        var txList = (addrData!['transactions'] as List? ?? [])
             .map((e) => Map<String, dynamic>.from(e as Map))
             .toList();
-        _balance = P2PTxQKH.formatFixed8(addrData!['balance']?.toString() ?? '0');
+        var balStr = P2PTxQKH.formatFixed8(addrData!['balance']?.toString() ?? '0');
+        var curNonce = (addrData!['nonce'] as num?)?.toInt() ?? 0;
+        if (balStr == '0.00000000' &&
+            curNonce == 0 &&
+            txList.isEmpty &&
+            QuickPayCrypto.isPqPubkeyHex(acc.pubkeyHex)) {
+          final owner = await _rpc.resolvePubkeyOwner(acc.pubkeyHex);
+          if (owner != null && owner.isNotEmpty && owner != _addrFor(acc)) {
+            _store.repairAccountAddress(acc.pubkeyHex, owner);
+            await _store.save();
+            resolvedAcc = _activeAccount ?? acc;
+            try {
+              addrData = await _rpc.getAddressInfo(owner, page: 1, limit: 50);
+              txList = (addrData!['transactions'] as List? ?? [])
+                  .map((e) => Map<String, dynamic>.from(e as Map))
+                  .toList();
+              balStr = P2PTxQKH.formatFixed8(addrData!['balance']?.toString() ?? '0');
+              curNonce = (addrData!['nonce'] as num?)?.toInt() ?? 0;
+            } catch (_) {}
+          }
+        }
+        _balance = balStr;
         _immature = P2PTxQKH.formatFixed8(addrData!['immature_balance']?.toString() ?? '0');
-        _nonce = (addrData!['nonce'] as num?)?.toInt() ?? 0;
+        _nonce = curNonce;
         final chainLeaves = addrData!['used_pq_leaves'];
         if (chainLeaves is List) {
           await _store.mergeUsedLeaves(
-            acc.pubkeyHex,
+            resolvedAcc.pubkeyHex,
             chainLeaves.whereType<num>().map((n) => n.toInt()),
           );
         }
-        _remainingPqLeaves = await _store.remainingLeavesCount(acc.pubkeyHex);
+        _remainingPqLeaves = await _store.remainingLeavesCount(resolvedAcc.pubkeyHex);
         _txs = txList;
         _pendingDeltaUnits = _computePendingDeltaUnits(txList);
-        _processTxNotifications(_addrFor(acc), txList);
+        _processTxNotifications(_addrFor(resolvedAcc), txList);
       } else if (!networkMatched) {
         _overviewInfo = const {};
         _mempoolInfo = const {};

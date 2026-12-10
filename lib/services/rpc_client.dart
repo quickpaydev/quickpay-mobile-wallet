@@ -59,6 +59,28 @@ class QuickPayRpcClient {
     return Map<String, dynamic>.from(jsonDecode(resp.body) as Map);
   }
 
+  Future<String?> resolvePubkeyOwner(String pubkeyHex) async {
+    try {
+      if (rpcToken.trim().isNotEmpty) {
+        final res = await callRpc('getaddressbypubkey', {'pubkey': pubkeyHex, 'limit': 1});
+        final addr = (res as Map)['address']?.toString() ?? '';
+        if (addr.isNotEmpty) return addr;
+      }
+    } catch (_) {}
+    final base = explorerUrl.trim().replaceAll(RegExp(r'/+$'), '');
+    if (base.isEmpty) return null;
+    try {
+      final uri = Uri.parse('$base/api/resolve_pubkey?pubkey=${Uri.encodeComponent(pubkeyHex)}');
+      final resp = await http.get(uri).timeout(const Duration(seconds: 6));
+      if (resp.statusCode == 200) {
+        final data = jsonDecode(resp.body) as Map<String, dynamic>;
+        final addr = data['address']?.toString() ?? '';
+        if (addr.isNotEmpty) return addr;
+      }
+    } catch (_) {}
+    return null;
+  }
+
   Future<Map<String, dynamic>> getNetworkOverview() async {
     if (rpcToken.trim().isNotEmpty) {
       try {

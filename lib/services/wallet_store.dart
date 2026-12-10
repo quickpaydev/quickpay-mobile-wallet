@@ -366,6 +366,19 @@ class WalletStore {
     }
   }
 
+  void repairAccountAddress(String pubkeyHex, String canonicalAddress) {
+    final idx = accounts.indexWhere((a) => a.pubkeyHex == pubkeyHex);
+    if (idx < 0 || canonicalAddress.isEmpty) return;
+    final old = accounts[idx];
+    if (old.address == canonicalAddress) return;
+    accounts[idx] = WalletAccount(
+      label: old.label,
+      address: canonicalAddress,
+      pubkeyHex: old.pubkeyHex,
+      privkeyHex: old.privkeyHex,
+    );
+  }
+
   WalletAccount importPrivateKey(String privHex, {String label = '', bool quantumPq = true}) {
     final priv = QuickPayCrypto.hexToBytes(privHex);
     if (priv.length != 32 || priv.every((b) => b == 0)) {
