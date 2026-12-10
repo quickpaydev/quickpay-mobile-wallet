@@ -2317,6 +2317,7 @@ class _QrScannerPageState extends State<_QrScannerPage> {
   late final MobileScannerController _ctrl;
   bool _popped = false;
   String? _statusHint;
+  double _zoom = 0.25;
 
   @override
   void initState() {
@@ -2324,8 +2325,11 @@ class _QrScannerPageState extends State<_QrScannerPage> {
     _ctrl = MobileScannerController(
       detectionSpeed: DetectionSpeed.unrestricted,
       formats: const [BarcodeFormat.qrCode],
-      cameraResolution: const Size(1920, 1080),
+      cameraResolution: const Size(1440, 1080),
     );
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _ctrl.setZoomScale(_zoom);
+    });
   }
 
   @override
@@ -2380,22 +2384,53 @@ class _QrScannerPageState extends State<_QrScannerPage> {
           Positioned(
             left: 20,
             right: 20,
-            bottom: 28,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-              decoration: BoxDecoration(
-                color: Colors.black.withValues(alpha: 0.72),
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: Colors.white24),
-              ),
-              child: Text(
-                _statusHint ??
-                    (widget.addressMode
-                        ? 'Point camera at a QKH Address QR code'
-                        : 'Hold steady — high-density QPQR1 QR requires 1080p focus'),
-                textAlign: TextAlign.center,
-                style: const TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.w500),
-              ),
+            bottom: 24,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: Colors.black.withValues(alpha: 0.72),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: Colors.white24),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.zoom_in_rounded, color: Colors.white70, size: 18),
+                      Expanded(
+                        child: Slider(
+                          value: _zoom,
+                          min: 0.0,
+                          max: 0.85,
+                          onChanged: (v) {
+                            setState(() => _zoom = v);
+                            _ctrl.setZoomScale(v);
+                          },
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: Colors.black.withValues(alpha: 0.72),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: Colors.white24),
+                  ),
+                  child: Text(
+                    _statusHint ??
+                        (widget.addressMode
+                            ? 'Point camera at a QKH Address QR code'
+                            : 'Hold ~25cm away & use zoom slider so camera stays in focus'),
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.w500),
+                  ),
+                ),
+              ],
             ),
           ),
         ],
