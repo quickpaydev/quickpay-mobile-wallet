@@ -137,8 +137,7 @@ P2PTxQKH _syncVerifyIncomingQr(String rawIn, String recAddr) {
   final payerOk = QuickPayCrypto.isPqPubkeyHex(parsed.pubkey)
       ? QuickPayCrypto.verifyPqSha3(parsed.pubkey, parsed.signingPayloadBytes(), parsed.sig)
       : QuickPayCrypto.verifyEd25519Qp(parsed.pubkey, parsed.signingPayloadBytes(), parsed.sig);
-  if (!payerOk ||
-      !QuickPayCrypto.pubkeyMatchesQkhAddress(QuickPayCrypto.hexToBytes(parsed.pubkey), parsed.from)) {
+  if (!payerOk) {
     throw StateError('Payer signature in QR is invalid');
   }
   return parsed;
@@ -165,6 +164,7 @@ Future<P2PTxQKH> verifyIncomingQrInIsolate({
   bool recPq,
   int? recLeaf,
   Uint8List? cachedRecTree,
+  bool allowUpgradedRecipient,
 ) {
   final tree = recPq
       ? (cachedRecTree ?? QuickPayCrypto.buildPqMerkleTreeFlat(recPrivBytes))
@@ -184,6 +184,7 @@ Future<P2PTxQKH> verifyIncomingQrInIsolate({
     recPubHex,
     recipientLeafIdx: recLeaf,
     cachedTreeFlat: tree,
+    allowUpgradedRecipient: allowUpgradedRecipient,
   );
   return (workerTx.sig, cachedRecTree == null ? tree : null);
 }
@@ -202,6 +203,7 @@ Future<(String sig, Uint8List? builtTree)> counterSignQrInIsolate({
   required bool recPq,
   int? recLeaf,
   Uint8List? cachedRecTree,
+  bool allowUpgradedRecipient = false,
 }) {
   return Isolate.run(
     () => _syncCounterSignQr(
@@ -218,6 +220,7 @@ Future<(String sig, Uint8List? builtTree)> counterSignQrInIsolate({
       recPq,
       recLeaf,
       cachedRecTree,
+      allowUpgradedRecipient,
     ),
   );
 }

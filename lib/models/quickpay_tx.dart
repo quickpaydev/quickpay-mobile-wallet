@@ -111,6 +111,7 @@ class P2PTxQKH {
     String recipientPubkeyHex, {
     int? recipientLeafIdx,
     Uint8List? cachedTreeFlat,
+    bool allowUpgradedRecipient = false,
   }) {
     if (!isQrMutual) {
       throw StateError('Transaction is not a 2-party QR mutual payment');
@@ -121,7 +122,8 @@ class P2PTxQKH {
     if (!payerOk) {
       throw StateError('Payer signature in QR is invalid');
     }
-    if (!QuickPayCrypto.pubkeyMatchesQkhAddress(QuickPayCrypto.hexToBytes(recipientPubkeyHex), to)) {
+    if (!allowUpgradedRecipient &&
+        !QuickPayCrypto.pubkeyMatchesQkhAddress(QuickPayCrypto.hexToBytes(recipientPubkeyHex), to)) {
       throw StateError('Recipient pubkey does not match transaction destination');
     }
     final aTxId = txId();

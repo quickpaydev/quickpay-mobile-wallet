@@ -1357,14 +1357,29 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> with WidgetsBinding
       final rawIn = _qrInputCtrl.text;
       final recAddr = _addrFor(acc);
       final tx = await verifyIncomingQrInIsolate(rawIn: rawIn, recAddr: recAddr);
+      if (!QuickPayCrypto.pubkeyMatchesQkhAddress(QuickPayCrypto.hexToBytes(tx.pubkey), tx.from)) {
+        final payerInfo = await _rpc.getAddressInfo(tx.from, page: 1, limit: 1);
+        final activePayerPk = payerInfo['active_pq_pubkey']?.toString() ?? '';
+        if (activePayerPk.isEmpty || activePayerPk != tx.pubkey) {
+          throw StateError('Payer pubkey does not match active Epoch key for ${tx.from}');
+        }
+      }
 
       final recPq = QuickPayCrypto.isPqPubkeyHex(acc.pubkeyHex);
       int? recLeaf;
+      bool allowUpgradedRec = false;
       if (recPq) {
         Map<String, dynamic>? addrInfo;
         try {
           addrInfo = await _rpc.getAddressInfo(recAddr, page: 1, limit: 1);
         } catch (_) {}
+        if (!QuickPayCrypto.pubkeyMatchesQkhAddress(QuickPayCrypto.hexToBytes(acc.pubkeyHex), recAddr)) {
+          final activeRecPk = addrInfo?['active_pq_pubkey']?.toString() ?? '';
+          if (activeRecPk.isEmpty || activeRecPk != acc.pubkeyHex) {
+            throw StateError('Recipient pubkey does not match active Epoch key for $recAddr');
+          }
+          allowUpgradedRec = true;
+        }
         recLeaf = await _allocatePqLeaf(acc.pubkeyHex, addrInfo);
         if (recLeaf == null) {
           throw StateError(
@@ -1389,6 +1404,7 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> with WidgetsBinding
         recPq: recPq,
         recLeaf: recLeaf,
         cachedRecTree: cachedRecTree,
+        allowUpgradedRecipient: allowUpgradedRec,
       );
       tx.sig = counterRes.$1;
       if (counterRes.$2 != null) {
