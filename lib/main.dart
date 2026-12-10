@@ -383,6 +383,14 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> with WidgetsBinding
         _balance = balStr;
         _immature = P2PTxQKH.formatFixed8(addrData!['immature_balance']?.toString() ?? '0');
         _nonce = curNonce;
+        final onChainActivePk = addrData!['active_pq_pubkey']?.toString() ?? '';
+        if (onChainActivePk.isNotEmpty && onChainActivePk != resolvedAcc.pubkeyHex) {
+          if (_store.accounts.any((a) => a.pubkeyHex == onChainActivePk)) {
+            _store.repairAccountAddress(onChainActivePk, _addrFor(resolvedAcc));
+            await _store.save();
+            resolvedAcc = _activeAccount ?? resolvedAcc;
+          }
+        }
         final chainLeaves = addrData!['used_pq_leaves'];
         if (chainLeaves is List) {
           await _store.mergeUsedLeaves(
