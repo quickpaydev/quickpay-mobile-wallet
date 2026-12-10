@@ -364,6 +364,7 @@ class WalletStore {
     if (cachedTreeFlat != null) {
       await cachePqTree(newPubkeyHex, cachedTreeFlat);
     }
+    await clearUsedLeaves(newPubkeyHex);
   }
 
   void repairAccountAddress(String pubkeyHex, String canonicalAddress) {
@@ -514,6 +515,18 @@ class WalletStore {
     } catch (_) {
       return <int>{};
     }
+  }
+
+  Future<void> clearUsedLeaves(String pubkeyHex) async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(_usedLeavesKey);
+    if (raw == null || raw.isEmpty) return;
+    try {
+      final map = Map<String, dynamic>.from(jsonDecode(raw) as Map);
+      if (map.remove(pubkeyHex) != null) {
+        await prefs.setString(_usedLeavesKey, jsonEncode(map));
+      }
+    } catch (_) {}
   }
 
   Future<void> recordUsedLeaf(String pubkeyHex, int leafIdx) async {

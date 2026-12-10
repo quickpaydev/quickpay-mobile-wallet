@@ -1176,12 +1176,15 @@ class _TxTileCard extends StatelessWidget {
             Expanded(
               child: Text(
                 hideBalance ? '$sign•••• $currencyUnit' : '$sign$amt $currencyUnit',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
                 style: TextStyle(
                   fontWeight: FontWeight.bold,
                   color: isSend ? const Color(0xFFF97316) : const Color(0xFF22C55E),
                 ),
               ),
             ),
+            const SizedBox(width: 6),
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
               decoration: BoxDecoration(
@@ -3099,13 +3102,17 @@ class _LeafRefillDialogState extends State<_LeafRefillDialog>
                         ),
                       ),
                       const SizedBox(width: 6),
-                      const Text(
-                        'GAS STATION · READY TO FILL',
-                        style: TextStyle(
-                          fontSize: 10.5,
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: 0.6,
-                          color: Color(0xFF34D399),
+                      const Flexible(
+                        child: Text(
+                          'GAS STATION · READY TO FILL',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 0.6,
+                            color: Color(0xFF34D399),
+                          ),
                         ),
                       ),
                     ],
@@ -3141,13 +3148,22 @@ class _LeafRefillDialogState extends State<_LeafRefillDialog>
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Text(
-                          'Current: $rem / 128',
-                          style: const TextStyle(fontSize: 11.5, color: Color(0xFFF59E0B), fontWeight: FontWeight.w600),
+                        Flexible(
+                          child: Text(
+                            'Current: $rem / 128',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 11.5, color: Color(0xFFF59E0B), fontWeight: FontWeight.w600),
+                          ),
                         ),
-                        const Text(
-                          'Refilled: 128 / 128',
-                          style: TextStyle(fontSize: 11.5, color: Color(0xFF34D399), fontWeight: FontWeight.w700),
+                        const SizedBox(width: 8),
+                        const Flexible(
+                          child: Text(
+                            'Refilled: 128 / 128',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(fontSize: 11.5, color: Color(0xFF34D399), fontWeight: FontWeight.w700),
+                          ),
                         ),
                       ],
                     ),
@@ -3204,7 +3220,11 @@ class _LeafRefillDialogState extends State<_LeafRefillDialog>
                   child: FilledButton.icon(
                     onPressed: () => Navigator.pop(context, true),
                     icon: const Icon(Icons.local_gas_station_rounded, size: 18),
-                    label: const Text('Refill 128 Leaves'),
+                    label: const Text(
+                      'Refill 128 Leaves',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                     style: FilledButton.styleFrom(
                       backgroundColor: const Color(0xFFF59E0B),
                       foregroundColor: const Color(0xFF0F172A),

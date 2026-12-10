@@ -391,12 +391,21 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> with WidgetsBinding
             resolvedAcc = _activeAccount ?? resolvedAcc;
           }
         }
+        final onChainEpoch = (addrData!['pq_epoch'] as num?)?.toInt() ?? 0;
+        final hasPendingQpl = txList.any((t) =>
+            (t['in_mempool'] == true || ((t['confirmations'] as num?)?.toInt() ?? 0) == 0) &&
+            (t['to']?.toString().startsWith('QPL-UPGRADE:') ?? false));
+        final keyMatchesChain = onChainActivePk.isNotEmpty
+            ? (onChainActivePk == resolvedAcc.pubkeyHex)
+            : (!hasPendingQpl && onChainEpoch == 0);
         final chainLeaves = addrData!['used_pq_leaves'];
-        if (chainLeaves is List) {
-          await _store.mergeUsedLeaves(
-            resolvedAcc.pubkeyHex,
-            chainLeaves.whereType<num>().map((n) => n.toInt()),
-          );
+        if (keyMatchesChain && chainLeaves is List) {
+          final parsedLeaves = chainLeaves.whereType<num>().map((n) => n.toInt()).toList();
+          if (parsedLeaves.isEmpty && onChainEpoch > 0) {
+            await _store.clearUsedLeaves(resolvedAcc.pubkeyHex);
+          } else {
+            await _store.mergeUsedLeaves(resolvedAcc.pubkeyHex, parsedLeaves);
+          }
         }
         _remainingPqLeaves = await _store.remainingLeavesCount(resolvedAcc.pubkeyHex);
         _txs = txList;
@@ -991,7 +1000,11 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> with WidgetsBinding
       tx.sig = signRes.$1;
       final txid = await _rpc.sendRawTransaction(tx, versionTag: _versionTag, p2pPort: _p2pPort);
       await _store.rotateAccountKeys(acc.address, newPubHex, newPrivHex, cachedTreeFlat: derived.$2);
+      await _store.clearUsedLeaves(newPubHex);
       await _store.save();
+      if (mounted) {
+        setState(() => _remainingPqLeaves = QuickPayCrypto.pqLeafCount);
+      }
       await _refreshBalance();
       if (mounted) {
         await showPaymentResultSplash(
