@@ -891,7 +891,8 @@ class _WalletHomeScreenState extends State<WalletHomeScreen> with WidgetsBinding
       final liveBalStr = (addrInfo['balance'] ?? _balance).toString();
       final liveAvail = P2PTxQKH.parseUnits(liveBalStr);
       final costUnits = P2PTxQKH.parseUnits('256.00000000');
-      final feeUnits = BigInt.from(100) * BigInt.from(5200);
+      // QPL-Upgrade weight = ~4744 (WOTS+ sig) + ~355 (QPL1 payload) + ~226 (JSON+bonus) = ~5325 bytes; use 5600 margin
+      final feeUnits = BigInt.from(100) * BigInt.from(5600);
       if (liveAvail < costUnits + feeUnits) {
         throw FormatException(
           'Insufficient balance for Leaf Refill (need 256.00000000 $_unit + fee, have $liveBalStr $_unit)',
